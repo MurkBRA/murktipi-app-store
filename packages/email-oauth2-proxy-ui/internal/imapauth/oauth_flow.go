@@ -42,7 +42,10 @@ type AuthSession struct {
 	CreatedAt      time.Time            `json:"created_at"`
 	UpdatedAt      time.Time            `json:"updated_at"`
 
-	cancel context.CancelFunc
+	cancel       context.CancelFunc
+	callbackSent bool
+	doneCh       chan struct{}
+	doneClosed   bool
 }
 
 // PendingAuth represents an OAuth authorization request triggered passively by an external email client.
@@ -56,6 +59,8 @@ type PendingAuth struct {
 	CallbackPort int       `json:"callback_port"`
 	DetectedAt   time.Time `json:"detected_at"`
 	ExpiresAt    time.Time `json:"expires_at"`
+
+	submitting bool
 }
 
 // Manager coordinates OAuth wizard sessions and passive external client requests against email-oauth2-proxy.
@@ -202,6 +207,7 @@ func (m *Manager) Start(req StartRequest) (*AuthSession, error) {
 		CreatedAt:      now,
 		UpdatedAt:      now,
 		cancel:         cancel,
+		doneCh:         make(chan struct{}),
 	}
 
 	m.mu.Lock()
@@ -230,58 +236,144 @@ func (m *Manager) Get(id string) (*AuthSession, bool) {
 func (m *Manager) Cancel(id string) bool {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
+	var cancel context.CancelFunc
 	if ok {
 		if s.Status == "connecting" || s.Status == "awaiting_user" || s.Status == "exchanging" {
 			s.Status = "cancelled"
 			s.Message = "Autenticação cancelada pelo usuário."
 			s.UpdatedAt = time.Now().UTC()
 		}
-		if s.cancel != nil {
-			s.cancel()
+		cancel = s.cancel
+		if !s.doneClosed && s.doneCh != nil {
+			s.doneClosed = true
+			close(s.doneCh)
 		}
 	}
 	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	return ok
+}
+
+func (m *Manager) finishSession(id string) {
+	m.mu.Lock()
+	if s, ok := m.sessions[id]; ok && !s.doneClosed && s.doneCh != nil {
+		s.doneClosed = true
+		close(s.doneCh)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) waitSessionOutcome(id string, doneCh <-chan struct{}, timeout time.Duration) (string, string) {
+	if doneCh != nil && timeout > 0 {
+		timer := time.NewTimer(timeout)
+		select {
+		case <-doneCh:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if s, ok := m.sessions[id]; ok {
+		return s.Status, s.Message
+	}
+	return "", ""
 }
 
 // SubmitCallback parses the post-login URL pasted by the user (e.g. https://localhost/?code=...&state=...)
 // and forwards its query parameters over plain HTTP directly to email-oauth2-proxy's local auth listener.
+// It deduplicates concurrent/repeated submissions and waits for the proxy IMAP result before reporting an error.
 func (m *Manager) SubmitCallback(id, pastedURL string) (string, error) {
-	m.mu.RLock()
-	s, ok := m.sessions[id]
-	if !ok {
-		m.mu.RUnlock()
-		return "", fmt.Errorf("sessão não encontrada")
-	}
-	cbPort := s.CallbackPort
-	m.mu.RUnlock()
-
 	rawQuery, err := extractQueryString(pastedURL)
 	if err != nil {
 		return "", err
 	}
 
-	m.updateSession(id, func(s *AuthSession) {
-		if s.Status == "awaiting_user" || s.Status == "connecting" {
-			s.Status = "exchanging"
-			s.Message = "Enviando código OAuth para o proxy e concluindo login..."
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	if !ok {
+		m.mu.Unlock()
+		return "", fmt.Errorf("sessão não encontrada")
+	}
+	switch s.Status {
+	case "success":
+		m.mu.Unlock()
+		return "", nil
+	case "error", "cancelled":
+		msg := s.Message
+		m.mu.Unlock()
+		if msg == "" {
+			msg = "sessão já encerrada"
 		}
-	})
+		return "", fmt.Errorf("%s", msg)
+	}
+
+	cbPort := s.CallbackPort
+	doneCh := s.doneCh
+	if s.callbackSent {
+		m.mu.Unlock()
+		status, msg := m.waitSessionOutcome(id, doneCh, 15*time.Second)
+		if status == "error" || status == "cancelled" {
+			return "", fmt.Errorf("%s", msg)
+		}
+		return "", nil
+	}
+
+	s.callbackSent = true
+	if s.Status == "awaiting_user" || s.Status == "connecting" {
+		s.Status = "exchanging"
+		s.Message = "Enviando código OAuth para o proxy e aguardando resposta..."
+		s.UpdatedAt = time.Now().UTC()
+	}
+	m.mu.Unlock()
 
 	targetURL := fmt.Sprintf("http://%s:%d/?%s", m.callbackHost, cbPort, rawQuery)
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(targetURL)
-	if err != nil {
-		return "", fmt.Errorf("falha ao enviar callback para %s:%d: %w", m.callbackHost, cbPort, err)
-	}
-	defer resp.Body.Close()
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, reqErr := client.Get(targetURL)
 
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	bodyStr := strings.TrimSpace(string(bodyBytes))
-	if resp.StatusCode >= 400 {
-		return bodyStr, fmt.Errorf("proxy respondeu HTTP %d ao callback", resp.StatusCode)
+	var bodyStr string
+	if resp != nil {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		bodyStr = strings.TrimSpace(string(bodyBytes))
+		_ = resp.Body.Close()
 	}
-	return bodyStr, nil
+
+	if reqErr == nil && resp != nil && resp.StatusCode < 400 {
+		// Wait for the proxy IMAP handshake to confirm token exchange before returning
+		status, msg := m.waitSessionOutcome(id, doneCh, 20*time.Second)
+		if status == "error" || status == "cancelled" {
+			return bodyStr, fmt.Errorf("%s", msg)
+		}
+		return bodyStr, nil
+	}
+
+	// Wait briefly before reporting an HTTP/socket error in case emailproxy closed its listener after accepting the code
+	status, msg := m.waitSessionOutcome(id, doneCh, 4*time.Second)
+	if status == "success" {
+		return bodyStr, nil
+	}
+	if status == "error" || status == "cancelled" {
+		return bodyStr, fmt.Errorf("%s", msg)
+	}
+
+	// Revert to awaiting_user so the user can retry if the callback truly failed
+	m.mu.Lock()
+	if cur, exists := m.sessions[id]; exists {
+		cur.callbackSent = false
+		if cur.Status == "exchanging" {
+			cur.Status = "awaiting_user"
+			cur.Message = "Não foi possível confirmar o callback no proxy. Verifique a URL e tente novamente."
+			cur.UpdatedAt = time.Now().UTC()
+		}
+	}
+	m.mu.Unlock()
+
+	if reqErr != nil {
+		return bodyStr, fmt.Errorf("falha ao enviar callback para %s:%d: %w", m.callbackHost, cbPort, reqErr)
+	}
+	return bodyStr, fmt.Errorf("proxy respondeu HTTP %d ao callback", resp.StatusCode)
 }
 
 // StartMonitor passively watches emailproxy.log in the background to capture OAuth requests
@@ -404,46 +496,73 @@ func (m *Manager) DismissPending(id string) bool {
 
 // SubmitPendingCallback forwards a pasted browser callback URL for a pending external client request.
 func (m *Manager) SubmitPendingCallback(id, pastedURL string) (string, error) {
-	m.mu.RLock()
+	rawQuery, err := extractQueryString(pastedURL)
+	if err != nil {
+		return "", err
+	}
+
+	m.mu.Lock()
 	var target *PendingAuth
 	var targetKey string
 	for k, p := range m.pending {
 		if p.ID == id {
+			if p.submitting {
+				m.mu.Unlock()
+				return "", nil
+			}
+			p.submitting = true
 			cp := *p
 			target = &cp
 			targetKey = k
 			break
 		}
 	}
-	m.mu.RUnlock()
+	m.mu.Unlock()
 
 	if target == nil {
 		return "", fmt.Errorf("pedido pendente não encontrado ou já expirado")
 	}
 
-	rawQuery, err := extractQueryString(pastedURL)
-	if err != nil {
-		return "", err
-	}
-
 	targetURL := fmt.Sprintf("http://%s:%d/?%s", m.callbackHost, target.CallbackPort, rawQuery)
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(targetURL)
-	if err != nil {
-		return "", fmt.Errorf("falha ao enviar callback para %s:%d: %w", m.callbackHost, target.CallbackPort, err)
-	}
-	defer resp.Body.Close()
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, reqErr := client.Get(targetURL)
 
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	bodyStr := strings.TrimSpace(string(bodyBytes))
-	if resp.StatusCode >= 400 {
-		return bodyStr, fmt.Errorf("proxy respondeu HTTP %d ao callback", resp.StatusCode)
+	var bodyStr string
+	if resp != nil {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		bodyStr = strings.TrimSpace(string(bodyBytes))
+		_ = resp.Body.Close()
+	}
+
+	if reqErr == nil && resp != nil && resp.StatusCode < 400 {
+		m.mu.Lock()
+		delete(m.pending, targetKey)
+		m.mu.Unlock()
+		return bodyStr, nil
+	}
+
+	// Wait briefly in case StartMonitor saw auth completion in emailproxy.log right as the socket closed
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.RLock()
+		_, stillPending := m.pending[targetKey]
+		m.mu.RUnlock()
+		if !stillPending {
+			return bodyStr, nil
+		}
+		time.Sleep(150 * time.Millisecond)
 	}
 
 	m.mu.Lock()
-	delete(m.pending, targetKey)
+	if p, ok := m.pending[targetKey]; ok && p.ID == id {
+		p.submitting = false
+	}
 	m.mu.Unlock()
-	return bodyStr, nil
+
+	if reqErr != nil {
+		return bodyStr, fmt.Errorf("falha ao enviar callback para %s:%d: %w", m.callbackHost, target.CallbackPort, reqErr)
+	}
+	return bodyStr, fmt.Errorf("proxy respondeu HTTP %d ao callback", resp.StatusCode)
 }
 
 // SubmitCallbackAuto locates the matching active OAuth session (or passive external pending request)
@@ -559,6 +678,7 @@ func (m *Manager) watchLogs(ctx context.Context, id, email string, startOffset i
 
 func (m *Manager) runIMAPLogin(ctx context.Context, id, email, password string, srv config.ServerEntry) {
 	defer func() {
+		m.finishSession(id)
 		m.mu.RLock()
 		s, ok := m.sessions[id]
 		var cancel context.CancelFunc
@@ -689,6 +809,7 @@ func (m *Manager) updateSession(id string, fn func(*AuthSession)) {
 func (m *Manager) cloneSession(s *AuthSession) *AuthSession {
 	cp := *s
 	cp.cancel = nil
+	cp.doneCh = nil
 	return &cp
 }
 

@@ -9,11 +9,16 @@ const state = {
   pendingAuths: [],
   pendingSignature: '',
   pendingPollTimer: null,
+  pendingSubmitting: {},
+  pendingPasteTimers: {},
   oauthSessionId: null,
   oauthPollTimer: null,
   oauthAuthURL: '',
   oauthSummaryText: '',
   lastOAuthSession: null,
+  oauthCallbackInFlight: false,
+  oauthPasteTimer: null,
+  oauthSuccessNotifiedId: null,
   oauthPassVisible: false,
   oauthManualDraft: '',
   oauthPendingSubmit: null,
@@ -539,7 +544,7 @@ function renderPendingAuths(list) {
           </div>`
         : `<form class="row" style="flex-wrap:nowrap;" onsubmit="submitPendingCallbackForm(event, ${idx})">
             <input type="text" id="pending-cb-input-${idx}" placeholder="${escapeHtml(t('pending.cb_placeholder'))}" onpaste="handlePendingPaste(event, ${idx})" required />
-            <button type="submit" class="btn btn-success btn-sm" style="white-space:nowrap;">${escapeHtml(t('pending.send_cb'))}</button>
+            <button type="submit" id="pending-cb-btn-${idx}" class="btn btn-success btn-sm" style="white-space:nowrap;">${escapeHtml(t('pending.send_cb'))}</button>
           </form>`}
     </div>
   `).join('');
@@ -563,6 +568,18 @@ window.copyPendingCodeByIndex = (idx) => {
 async function submitPendingCallback(idx, urlVal) {
   const p = state.pendingAuths[idx];
   if (!p || !urlVal) return;
+  if (state.pendingPasteTimers[p.id]) {
+    clearTimeout(state.pendingPasteTimers[p.id]);
+    delete state.pendingPasteTimers[p.id];
+  }
+  if (state.pendingSubmitting[p.id]) return;
+  state.pendingSubmitting[p.id] = true;
+
+  const inp = document.getElementById(`pending-cb-input-${idx}`);
+  const btn = document.getElementById(`pending-cb-btn-${idx}`);
+  if (inp) inp.disabled = true;
+  if (btn) btn.disabled = true;
+
   try {
     const res = await api(`/api/oauth/pending/${encodeURIComponent(p.id)}/callback`, {
       method: 'POST',
@@ -573,6 +590,10 @@ async function submitPendingCallback(idx, urlVal) {
     setTimeout(loadOverview, 1200);
   } catch (err) {
     toast(err.message, 'error');
+    if (inp) inp.disabled = false;
+    if (btn) btn.disabled = false;
+  } finally {
+    delete state.pendingSubmitting[p.id];
   }
 }
 
@@ -583,9 +604,14 @@ window.submitPendingCallbackForm = async (e, idx) => {
 };
 
 window.handlePendingPaste = (e, idx) => {
+  const p = state.pendingAuths[idx];
   const pasted = (e.clipboardData || window.clipboardData)?.getData('text')?.trim() || '';
   if (pasted && (pasted.includes('code=') || pasted.includes('error='))) {
-    setTimeout(() => submitPendingCallback(idx, pasted), 60);
+    if (p && state.pendingPasteTimers[p.id]) {
+      clearTimeout(state.pendingPasteTimers[p.id]);
+    }
+    const timer = setTimeout(() => submitPendingCallback(idx, pasted), 80);
+    if (p) state.pendingPasteTimers[p.id] = timer;
   }
 };
 
@@ -829,20 +855,83 @@ document.getElementById('btn-copy-acc-summary').addEventListener('click', async 
   }
 });
 
+function resetOAuthWizard(prefillEmail = '') {
+  const prevSessionId = state.oauthSessionId;
+  const prevStatus = state.lastOAuthSession?.status;
+  if (prevSessionId && ['connecting', 'awaiting_user', 'exchanging'].includes(prevStatus)) {
+    fetch(`/api/oauth/session/${prevSessionId}/cancel`, { method: 'POST' }).catch(() => {});
+  }
+
+  stopOAuthPolling();
+  clearTimeout(state.oauthPasteTimer);
+  state.oauthPasteTimer = null;
+  state.oauthCallbackInFlight = false;
+  state.oauthSuccessNotifiedId = null;
+  state.oauthSessionId = null;
+  state.oauthAuthURL = '';
+  state.oauthSummaryText = '';
+  state.lastOAuthSession = null;
+  state.oauthPendingSubmit = null;
+  state.oauthManualDraft = '';
+  state.oauthPassVisible = false;
+
+  const emailEl = document.getElementById('oauth-email');
+  if (emailEl) emailEl.value = prefillEmail;
+
+  const manualRadio = document.getElementById('oauth-pass-mode-manual');
+  const localRadio = document.getElementById('oauth-pass-mode-local');
+  if (manualRadio) manualRadio.checked = true;
+  if (localRadio) localRadio.checked = false;
+
+  const passEl = document.getElementById('oauth-password');
+  if (passEl) passEl.value = '';
+  syncOAuthPasswordUI();
+
+  const portEl = document.getElementById('oauth-port');
+  if (portEl) portEl.value = '';
+
+  const startBtn = document.getElementById('btn-oauth-start');
+  if (startBtn) startBtn.disabled = false;
+  document.getElementById('btn-oauth-cancel')?.classList.add('hidden');
+
+  const badge = document.getElementById('oauth-status-badge');
+  if (badge) {
+    badge.className = 'badge badge-muted';
+    badge.textContent = t('oauth.waiting');
+  }
+  document.getElementById('oauth-idle')?.classList.remove('hidden');
+  document.getElementById('oauth-active')?.classList.add('hidden');
+
+  const msgEl = document.getElementById('oauth-message');
+  if (msgEl) {
+    msgEl.className = 'alert alert-info';
+    msgEl.textContent = '';
+  }
+  document.getElementById('oauth-url-box')?.classList.add('hidden');
+  document.getElementById('oauth-device-box')?.classList.add('hidden');
+  const devCodeEl = document.getElementById('oauth-device-code');
+  if (devCodeEl) devCodeEl.textContent = '';
+
+  document.getElementById('oauth-callback-box')?.classList.add('hidden');
+  const cbInput = document.getElementById('oauth-callback-input');
+  if (cbInput) {
+    cbInput.value = '';
+    cbInput.disabled = false;
+  }
+  const cbSubmitBtn = document.getElementById('btn-oauth-submit-cb');
+  if (cbSubmitBtn) cbSubmitBtn.disabled = false;
+
+  document.getElementById('oauth-success-box')?.classList.add('hidden');
+  const hintsEl = document.getElementById('oauth-client-hints');
+  if (hintsEl) hintsEl.innerHTML = '';
+}
+
 window.prefillOAuthByIndex = (idx) => {
   const acc = state.overview?.accounts?.[idx];
   if (!acc) return;
-  document.getElementById('oauth-email').value = acc.account;
+  resetOAuthWizard(acc.account);
   switchTab('oauth');
-  if (isLocalPasswordMode()) {
-    const passEl = document.getElementById('oauth-password');
-    if (passEl && !passEl.value) {
-      passEl.value = generateLocalPassword();
-    }
-    syncOAuthPasswordUI();
-  } else {
-    document.getElementById('oauth-password').focus();
-  }
+  document.getElementById('oauth-password')?.focus();
 };
 
 window.clearTokenByIndex = async (idx) => {
@@ -857,6 +946,7 @@ window.clearTokenByIndex = async (idx) => {
   if (!ok) return;
   try {
     const res = await api(`/api/tokens/${encodeURIComponent(account)}`, { method: 'DELETE' });
+    delete state.recentLocalPasswords[account.toLowerCase()];
     toast(t('common.tokens_removed', { account }), 'success');
     showReloadHint(res.reload);
     await loadOverview();
@@ -879,6 +969,7 @@ window.deleteAccountByIndex = async (idx, clearToken) => {
   if (!ok) return;
   try {
     const res = await api(`/api/accounts/${encodeURIComponent(account)}?clear_token=${clearToken}`, { method: 'DELETE' });
+    delete state.recentLocalPasswords[account.toLowerCase()];
     toast(t('common.account_removed', { account }), 'success');
     showReloadHint(res.reload);
     await loadOverview();
@@ -996,6 +1087,10 @@ document.getElementById('oauth-start-form').addEventListener('submit', async (e)
   const portVal = document.getElementById('oauth-port').value;
 
   stopOAuthPolling();
+  clearTimeout(state.oauthPasteTimer);
+  state.oauthPasteTimer = null;
+  state.oauthCallbackInFlight = false;
+  state.oauthSuccessNotifiedId = null;
   document.getElementById('btn-oauth-start').disabled = true;
   state.oauthPendingSubmit = { email, password, isLocal: useLocal };
   try {
@@ -1012,7 +1107,13 @@ document.getElementById('oauth-start-form').addEventListener('submit', async (e)
       state.oauthPendingSubmit = { email, password: sess.local_password, isLocal: true };
     }
     state.oauthSessionId = sess.id;
-    document.getElementById('oauth-callback-input').value = '';
+    const cbInp = document.getElementById('oauth-callback-input');
+    if (cbInp) {
+      cbInp.value = '';
+      cbInp.disabled = false;
+    }
+    const cbBtn = document.getElementById('btn-oauth-submit-cb');
+    if (cbBtn) cbBtn.disabled = false;
     renderOAuthSession(sess);
     startOAuthPolling(sess.id);
   } catch (err) {
@@ -1032,22 +1133,75 @@ document.getElementById('btn-oauth-cancel').addEventListener('click', async () =
   toast(t('oauth.cancelled_toast'), 'info');
 });
 
+function notifyOAuthSuccessOnce(sess) {
+  if (!sess || sess.status !== 'success') return;
+  if (state.oauthSuccessNotifiedId === sess.id) return;
+  state.oauthSuccessNotifiedId = sess.id;
+  stopOAuthPolling();
+  document.getElementById('btn-oauth-start').disabled = false;
+  toast(t('oauth.auth_success_toast', { email: sess.email }), 'success');
+  loadOverview();
+}
+
 async function submitOAuthCallbackURL(pasted) {
-  if (!state.oauthSessionId || !pasted) return;
+  clearTimeout(state.oauthPasteTimer);
+  state.oauthPasteTimer = null;
+  if (!state.oauthSessionId || !pasted || state.oauthCallbackInFlight) return;
+  if (state.lastOAuthSession && ['exchanging', 'success'].includes(state.lastOAuthSession.status)) {
+    return;
+  }
+
   const btn = document.getElementById('btn-oauth-submit-cb');
-  if (btn.disabled) return;
-  btn.disabled = true;
+  const inp = document.getElementById('oauth-callback-input');
+  const badge = document.getElementById('oauth-status-badge');
+  const msgEl = document.getElementById('oauth-message');
+
+  state.oauthCallbackInFlight = true;
+  if (btn) btn.disabled = true;
+  if (inp) inp.disabled = true;
+  if (badge) {
+    badge.className = 'badge badge-info';
+    badge.textContent = t('oauth.status_exchanging');
+  }
+  if (msgEl) {
+    msgEl.className = 'alert alert-info';
+    msgEl.textContent = t('oauth.cb_sent_waiting');
+  }
+
   try {
     const res = await api(`/api/oauth/session/${state.oauthSessionId}/callback`, {
       method: 'POST',
       body: JSON.stringify({ url: pasted }),
     });
-    toast(t('oauth.cb_sent_waiting'), 'info');
-    if (res.session) renderOAuthSession(res.session);
+    state.oauthCallbackInFlight = false;
+    if (res.session) {
+      renderOAuthSession(res.session);
+      if (res.session.status === 'success') {
+        notifyOAuthSuccessOnce(res.session);
+      } else if (res.session.status === 'exchanging') {
+        toast(t('oauth.cb_sent_waiting'), 'info');
+      }
+    }
   } catch (err) {
-    toast(err.message, 'error');
+    state.oauthCallbackInFlight = false;
+    let handled = false;
+    try {
+      const latest = await api(`/api/oauth/session/${state.oauthSessionId}`);
+      renderOAuthSession(latest);
+      if (latest.status === 'success') {
+        handled = true;
+        notifyOAuthSuccessOnce(latest);
+      } else if (latest.status === 'exchanging') {
+        handled = true;
+      }
+    } catch (_) {}
+    if (!handled) {
+      toast(err.message, 'error');
+    }
   } finally {
-    btn.disabled = false;
+    state.oauthCallbackInFlight = false;
+    if (btn) btn.disabled = false;
+    if (inp) inp.disabled = false;
   }
 }
 
@@ -1059,9 +1213,11 @@ document.getElementById('oauth-callback-form').addEventListener('submit', async 
 document.getElementById('oauth-callback-input').addEventListener('paste', (e) => {
   const pasted = (e.clipboardData || window.clipboardData)?.getData('text')?.trim() || '';
   if (pasted && (pasted.includes('code=') || pasted.includes('error='))) {
-    setTimeout(() => {
+    clearTimeout(state.oauthPasteTimer);
+    state.oauthPasteTimer = setTimeout(() => {
+      state.oauthPasteTimer = null;
       submitOAuthCallbackURL(pasted);
-    }, 60);
+    }, 80);
   }
 });
 
@@ -1112,8 +1268,7 @@ function startOAuthPolling(id) {
         stopOAuthPolling();
         document.getElementById('btn-oauth-start').disabled = false;
         if (sess.status === 'success') {
-          toast(t('oauth.auth_success_toast', { email: sess.email }), 'success');
-          loadOverview();
+          notifyOAuthSuccessOnce(sess);
         }
       }
     } catch (_) {
@@ -1159,12 +1314,13 @@ function renderOAuthSession(sess) {
   msgEl.textContent = sess.message || '';
 
   const inProgress = ['connecting', 'awaiting_user', 'exchanging'].includes(sess.status);
+  const awaitingCallback = ['connecting', 'awaiting_user'].includes(sess.status) && !state.oauthCallbackInFlight;
   cancelBtn.classList.toggle('hidden', !inProgress);
 
   const panelCb = getDynamicPanelCallbackURL();
   const isAutoCallback = !!(sess.redirect_uri && sess.redirect_uri.replace(/\/+$/, '') === panelCb.replace(/\/+$/, ''));
 
-  if (sess.auth_url && inProgress) {
+  if (sess.auth_url && awaitingCallback) {
     state.oauthAuthURL = sess.auth_url;
     urlBox.classList.remove('hidden');
     document.getElementById('oauth-url-help').innerHTML = isAutoCallback
@@ -1180,7 +1336,7 @@ function renderOAuthSession(sess) {
     cbBox.classList.add('hidden');
   } else {
     devBox.classList.add('hidden');
-    cbBox.classList.toggle('hidden', !(sess.auth_url && inProgress));
+    cbBox.classList.toggle('hidden', !(sess.auth_url && awaitingCallback));
     document.getElementById('oauth-cb-title').textContent = isAutoCallback
       ? t('oauth.step_b_title_auto')
       : t('oauth.step_b_title_manual');

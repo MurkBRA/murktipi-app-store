@@ -340,3 +340,93 @@ func TestGenerateLocalPasswordAndAutoLocalStart(t *testing.T) {
 		t.Fatalf("expected empty LocalPassword in manual mode, got %q", sessManual.LocalPassword)
 	}
 }
+
+func TestSubmitCallbackWaitsForProxyResultAndDeduplicates(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "emailproxy.log")
+	_ = os.WriteFile(logPath, []byte(""), 0o644)
+
+	// Simulate an HTTP callback listener that closes connection immediately (EOF) once code is received
+	cbAccepted := make(chan struct{}, 4)
+	cbListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbPort := cbListener.Addr().(*net.TCPAddr).Port
+	go func() {
+		conn, err := cbListener.Accept()
+		if err != nil {
+			return
+		}
+		buf := make([]byte, 512)
+		_, _ = conn.Read(buf)
+		_ = conn.Close() // Simulate abrupt EOF without HTTP response
+		_ = cbListener.Close()
+		cbAccepted <- struct{}{}
+	}()
+
+	imapListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer imapListener.Close()
+	imapPort := imapListener.Addr().(*net.TCPAddr).Port
+
+	go func() {
+		conn, err := imapListener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = fmt.Fprint(conn, "* OK Mock IMAP\r\n")
+		reader := bufio.NewReader(conn)
+		_, _ = reader.ReadString('\n')
+		f, _ := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o644)
+		_, _ = fmt.Fprintln(f, "2026-11-19 12:00:01,000: Please visit the following URL to authenticate account cb@outlook.com: https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=s1")
+		_ = f.Close()
+		<-cbAccepted
+		// Simulate token exchange delay before IMAP finishes
+		time.Sleep(450 * time.Millisecond)
+		_, _ = fmt.Fprint(conn, "A001 OK AUTHENTICATE completed.\r\n")
+	}()
+
+	cfgPath := filepath.Join(dir, "emailproxy.config")
+	cfg := fmt.Sprintf("[IMAP-%d]\nserver_address = outlook.office365.com\nserver_port = 993\nlocal_address = 127.0.0.1\n\n[@outlook.com]\ntoken_url = https://login.microsoftonline.com/common/oauth2/v2.0/token\noauth2_scope = https://outlook.office.com/IMAP.AccessAsUser.All\nredirect_listen_address = http://127.0.0.1:%d\n", imapPort, cbPort)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager("127.0.0.1", cfgPath, logPath)
+	sess, err := mgr.Start(StartRequest{Email: "cb@outlook.com", UseLocalPassword: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := mgr.Get(sess.ID)
+		if cur.AuthURL != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Fire two concurrent SubmitCallback calls (simulating paste + manual click); both must succeed without error
+	errCh := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := mgr.SubmitCallback(sess.ID, "https://localhost/?code=ABC&state=s1")
+			errCh <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("expected nil error when proxy finishes after EOF/dedup, got: %v", err)
+		}
+	}
+
+	finalSess, ok := mgr.Get(sess.ID)
+	if !ok || finalSess.Status != "success" {
+		t.Fatalf("expected session status=success after SubmitCallback returns, got: %+v", finalSess)
+	}
+}

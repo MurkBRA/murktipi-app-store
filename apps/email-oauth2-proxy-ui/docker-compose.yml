@@ -3,7 +3,7 @@ x-runtipi:
 
 services:
   email-oauth2-proxy-ui:
-    image: ghcr.io/murkbra/email-oauth2-proxy-ui:1.2.0
+    image: ghcr.io/murkbra/email-oauth2-proxy-ui:1.2.1
     container_name: "${CONTAINER_NAME:-email-oauth2-proxy-ui}"
     restart: unless-stopped
     ports:

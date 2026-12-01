@@ -45,6 +45,8 @@ Tracker:
 - REG-038: Store apps must prioritize existing official upstream images (custom packages/ or ghcr.io/murkbra builds only when no official image exists)
 - REG-039: Email OAuth2 Proxy UI responsive nav items must not stretch vertically across tall/narrow viewports
 - REG-040: Email OAuth2 Proxy UI OAuth wizard must provide a local password option that auto-generates a 32-character password
+- REG-041: Email OAuth2 Proxy UI must reset OAuth wizard fields and status only when launched from Dashboard account row (never on nav/menu tab switch)
+- REG-042: Email OAuth2 Proxy UI must deduplicate OAuth callback submissions and wait for proxy IMAP outcome before reporting errors
 """
 
 import re
@@ -966,4 +968,30 @@ def test_reg_040_email_oauth2_proxy_ui_local_password_32_char_generator(repo_roo
     assert "use_local_password" in js_text
     assert "GenerateLocalPassword" in go_text
     assert "localPasswordLength  = 32" in go_text
+
+
+def test_reg_041_email_oauth2_proxy_ui_resets_oauth_wizard_only_from_dashboard_action(repo_root):
+    """[REG-041] Clicking Authenticate on a Dashboard account row must reset all OAuth wizard
+    fields and state for the new account, whereas clicking the nav/topbar menu must preserve state."""
+    js_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert "function resetOAuthWizard(" in js_text
+    prefill_block = js_text.split("window.prefillOAuthByIndex =", 1)[1].split("};", 1)[0]
+    switch_block = js_text.split("function switchTab(tab) {", 1)[1].split("\n}", 1)[0]
+
+    assert "resetOAuthWizard(acc.account)" in prefill_block
+    assert "resetOAuthWizard" not in switch_block
+
+
+def test_reg_042_email_oauth2_proxy_ui_callback_waits_and_deduplicates(repo_root):
+    """[REG-042] OAuth callback handler must deduplicate paste+click submissions, hide the
+    callback form while exchanging, and wait for proxy outcome before reporting an error."""
+    js_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "web" / "app.js").read_text(encoding="utf-8")
+    go_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "internal" / "imapauth" / "oauth_flow.go").read_text(encoding="utf-8")
+
+    assert "oauthCallbackInFlight" in js_text
+    assert "notifyOAuthSuccessOnce" in js_text
+    assert "awaitingCallback" in js_text
+    assert "waitSessionOutcome" in go_text
+    assert "callbackSent" in go_text
 
