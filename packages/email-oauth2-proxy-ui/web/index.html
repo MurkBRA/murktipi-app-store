@@ -184,11 +184,26 @@
                 <span data-i18n="oauth.email_label">Email Address</span>
                 <input type="email" id="oauth-email" data-i18n-placeholder="oauth.email_placeholder" placeholder="yourname@outlook.com" required />
               </label>
-              <label class="field">
-                <span data-i18n="oauth.pass_label">Local Password (used in your email apps)</span>
-                <input type="password" id="oauth-password" data-i18n-placeholder="oauth.pass_placeholder" placeholder="Create or enter your local password" required />
-                <small class="muted" data-i18n="oauth.pass_hint">Does not need to be your real Microsoft/Google password — it encrypts the token stored on the proxy.</small>
-              </label>
+              <div class="field">
+                <span data-i18n="oauth.pass_label">Password (used in your email apps)</span>
+                <div class="pass-mode-group" role="radiogroup" aria-label="Password mode">
+                  <label class="pass-mode-option selected" id="oauth-pass-opt-manual">
+                    <input type="radio" name="oauth-pass-mode" id="oauth-pass-mode-manual" value="manual" checked />
+                    <span data-i18n="oauth.pass_mode_manual">Manual password</span>
+                  </label>
+                  <label class="pass-mode-option" id="oauth-pass-opt-local">
+                    <input type="radio" name="oauth-pass-mode" id="oauth-pass-mode-local" value="local" />
+                    <span data-i18n="oauth.pass_mode_local">Local password (32 chars)</span>
+                  </label>
+                </div>
+                <div class="input-action-row">
+                  <input type="password" id="oauth-password" data-i18n-placeholder="oauth.pass_placeholder" placeholder="Enter your password" autocomplete="new-password" required />
+                  <button type="button" id="btn-oauth-toggle-pass" class="btn btn-secondary btn-sm" data-i18n="oauth.pass_show">Show</button>
+                  <button type="button" id="btn-oauth-regen-pass" class="btn btn-secondary btn-sm hidden" data-i18n="oauth.pass_regen">Generate New</button>
+                  <button type="button" id="btn-oauth-copy-pass" class="btn btn-secondary btn-sm hidden" data-i18n="oauth.pass_copy">Copy</button>
+                </div>
+                <small id="oauth-pass-hint" class="muted" data-i18n="oauth.pass_hint">Enter your password manually, or select "Local password" to automatically generate a 32-character local password without using your real account password.</small>
+              </div>
               <label class="field">
                 <span data-i18n="oauth.port_label">Proxy IMAP Port</span>
                 <select id="oauth-port">
@@ -209,7 +224,7 @@
             </div>
 
             <div id="oauth-idle" class="empty-state" data-i18n-html="oauth.idle_hint">
-              Fill in the email and local password on the left and click <strong>Start Authentication</strong>.
+              Fill in the email and password (or select a local password) on the left and click <strong>Start Authentication</strong>.
             </div>
 
             <div id="oauth-active" class="stack hidden">

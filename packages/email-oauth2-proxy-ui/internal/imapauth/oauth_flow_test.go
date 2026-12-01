@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
@@ -238,5 +239,104 @@ func TestPassiveMonitorDetectsExternalClientAuth(t *testing.T) {
 	}
 	if len(mgr.ListPending()) != 0 {
 		t.Fatalf("expected pending list cleared after callback")
+	}
+}
+
+func TestGenerateLocalPasswordAndAutoLocalStart(t *testing.T) {
+	seen := make(map[string]bool)
+	for i := 0; i < 20; i++ {
+		pw, err := GenerateLocalPassword(32)
+		if err != nil {
+			t.Fatalf("GenerateLocalPassword error: %v", err)
+		}
+		if len(pw) != 32 {
+			t.Fatalf("expected length 32, got %d (%q)", len(pw), pw)
+		}
+		for _, ch := range pw {
+			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+				t.Fatalf("unexpected non-alphanumeric char %q in %q", ch, pw)
+			}
+		}
+		if seen[pw] {
+			t.Fatalf("duplicate password generated: %s", pw)
+		}
+		seen[pw] = true
+	}
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "emailproxy.log")
+	_ = os.WriteFile(logPath, []byte(""), 0o644)
+
+	authGot := make(chan string, 1)
+	imapListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer imapListener.Close()
+	imapPort := imapListener.Addr().(*net.TCPAddr).Port
+
+	go func() {
+		conn, err := imapListener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = fmt.Fprint(conn, "* OK Mock IMAP\r\n")
+		reader := bufio.NewReader(conn)
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		authGot <- strings.TrimSpace(line)
+		_, _ = fmt.Fprint(conn, "A001 OK AUTHENTICATE completed.\r\n")
+	}()
+
+	cfgPath := filepath.Join(dir, "emailproxy.config")
+	cfg := fmt.Sprintf("[IMAP-%d]\nserver_address = outlook.office365.com\nserver_port = 993\nlocal_address = 127.0.0.1\n", imapPort)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager("127.0.0.1", cfgPath, logPath)
+	sess, err := mgr.Start(StartRequest{
+		Email:            "local@outlook.com",
+		UseLocalPassword: true,
+	})
+	if err != nil {
+		t.Fatalf("Start with UseLocalPassword failed: %v", err)
+	}
+	if len(sess.LocalPassword) != 32 {
+		t.Fatalf("expected 32-char LocalPassword on session, got %d (%q)", len(sess.LocalPassword), sess.LocalPassword)
+	}
+
+	select {
+	case cmd := <-authGot:
+		const prefix = "A001 AUTHENTICATE PLAIN "
+		if !strings.HasPrefix(cmd, prefix) {
+			t.Fatalf("unexpected IMAP command: %s", cmd)
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(cmd, prefix))
+		if err != nil {
+			t.Fatalf("decode sasl: %v", err)
+		}
+		want := "\x00local@outlook.com\x00" + sess.LocalPassword
+		if string(raw) != want {
+			t.Fatalf("expected SASL %q, got %q", want, string(raw))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for IMAP login command")
+	}
+
+	// Verify manual mode never returns password in AuthSession.LocalPassword
+	sessManual, err := mgr.Start(StartRequest{
+		Email:            "manual@outlook.com",
+		Password:         "RealSecretPassword!",
+		UseLocalPassword: false,
+	})
+	if err != nil {
+		t.Fatalf("manual Start failed: %v", err)
+	}
+	if sessManual.LocalPassword != "" {
+		t.Fatalf("expected empty LocalPassword in manual mode, got %q", sessManual.LocalPassword)
 	}
 }

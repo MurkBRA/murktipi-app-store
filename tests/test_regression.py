@@ -43,6 +43,8 @@ Tracker:
 - REG-036: Store apps must never declare ipam/subnet/extra networks in docker-compose.yml (only tipi_main_network external: true)
 - REG-037: Inter-container communication across tipi_main_network must target container_name and explicit port (never bare service names like postgres or stratum)
 - REG-038: Store apps must prioritize existing official upstream images (custom packages/ or ghcr.io/murkbra builds only when no official image exists)
+- REG-039: Email OAuth2 Proxy UI responsive nav items must not stretch vertically across tall/narrow viewports
+- REG-040: Email OAuth2 Proxy UI OAuth wizard must provide a local password option that auto-generates a 32-character password
 """
 
 import re
@@ -928,10 +930,40 @@ def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app
                 )
 
 
+def test_reg_039_email_oauth2_proxy_ui_responsive_nav_does_not_stretch(repo_root):
+    """[REG-039] Prevent responsive .nav-item.active buttons from stretching vertically
+    into oversized boxes when the active tab has less than 100vh content at <= 960px."""
+    css_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "web" / "styles.css").read_text(encoding="utf-8")
+    media_idx = css_text.find("@media (max-width: 960px)")
+    assert media_idx != -1, "[REG-039] Missing @media (max-width: 960px) responsive rules"
+    mobile_css = css_text[media_idx:]
+
+    assert "grid-template-rows: auto minmax(0, 1fr);" in mobile_css
+    assert "align-self: start;" in mobile_css
+    assert "flex: 0 0 auto;" in mobile_css
+    assert "white-space: nowrap;" in mobile_css
 
 
+def test_reg_040_email_oauth2_proxy_ui_local_password_32_char_generator(repo_root):
+    """[REG-040] OAuth wizard must expose a local password mode that automatically generates
+    a 32-character password without requiring the user's real email password."""
+    web_dir = repo_root / "packages" / "email-oauth2-proxy-ui" / "web"
+    html_text = (web_dir / "index.html").read_text(encoding="utf-8")
+    js_text = (web_dir / "app.js").read_text(encoding="utf-8")
+    go_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "internal" / "imapauth" / "oauth_flow.go").read_text(encoding="utf-8")
 
+    for elem_id in (
+        "oauth-pass-mode-manual",
+        "oauth-pass-mode-local",
+        "btn-oauth-toggle-pass",
+        "btn-oauth-regen-pass",
+        "btn-oauth-copy-pass",
+    ):
+        assert f'id="{elem_id}"' in html_text, f"[REG-040] Missing #{elem_id} in index.html"
 
-
-
+    assert "LOCAL_PASS_LENGTH = 32" in js_text
+    assert "generateLocalPassword" in js_text
+    assert "use_local_password" in js_text
+    assert "GenerateLocalPassword" in go_text
+    assert "localPasswordLength  = 32" in go_text
 

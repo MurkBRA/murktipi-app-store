@@ -14,6 +14,10 @@ const state = {
   oauthAuthURL: '',
   oauthSummaryText: '',
   lastOAuthSession: null,
+  oauthPassVisible: false,
+  oauthManualDraft: '',
+  oauthPendingSubmit: null,
+  recentLocalPasswords: {},
   modalSummaryText: '',
   logSource: null,
   logsPaused: false,
@@ -108,6 +112,7 @@ function setLanguageMode(mode, persist = true) {
   }
 
   applyDOMTranslations();
+  syncOAuthPasswordUI();
 
   if (state.overview) {
     renderDashboard(state.overview);
@@ -184,15 +189,44 @@ function formatSecurityLabel(srv) {
   return t('dash.no_tls_local');
 }
 
-function buildAccountSummaryText(email, servers) {
+async function copyToClipboard(text) {
+  if (!text) return false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (_) {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
+function buildAccountSummaryText(email, servers, localPassInfo) {
   const hostExternal = window.location.hostname;
   const hostInternal = state.overview?.proxy_host || 'email-oauth2-proxy';
+  const passLine = (localPassInfo?.isLocal && localPassInfo.password)
+    ? t('acc.summary_pass_value', { password: localPassInfo.password })
+    : t('acc.summary_pass');
   const lines = [
     t('acc.summary_account', { email }),
     t('acc.summary_ext', { host: hostExternal }),
     t('acc.summary_int', { host: hostInternal }),
     t('acc.summary_user', { email }),
-    t('acc.summary_pass'),
+    passLine,
     ``,
     t('acc.summary_ports'),
   ];
@@ -736,13 +770,22 @@ window.openAccountInfoByIndex = (idx) => {
   const probes = state.overview?.probes || [];
   const hostExternal = window.location.hostname;
   const hostInternal = state.overview?.proxy_host || 'email-oauth2-proxy';
+  const localPassInfo = state.recentLocalPasswords[(acc.account || '').toLowerCase()] || null;
 
-  state.modalSummaryText = buildAccountSummaryText(acc.account, servers);
+  state.modalSummaryText = buildAccountSummaryText(acc.account, servers, localPassInfo);
 
   document.getElementById('acc-modal-title').textContent = acc.account;
   const statusStr = acc.token_status === 'authenticated' ? t('dash.status_authenticated') : acc.token_status;
   document.getElementById('acc-modal-sub').textContent =
     `Status: ${statusStr} · ${t('dash.expires_prefix', { val: formatUnix(acc.access_token_expiry) })} · ${t('dash.last_used_prefix', { val: formatUnix(acc.last_activity) })}`;
+
+  const passHtml = (localPassInfo?.isLocal && localPassInfo.password)
+    ? `<span class="row" style="display:inline-flex;">
+        <code id="acc-modal-local-pass" class="mono-code">${'•'.repeat(16)}</code>
+        <button type="button" id="btn-acc-modal-toggle-pass" class="btn btn-secondary btn-xs">${escapeHtml(t('oauth.pass_show'))}</button>
+        <button type="button" id="btn-acc-modal-copy-pass" class="btn btn-secondary btn-xs">${escapeHtml(t('oauth.pass_copy'))}</button>
+      </span>`
+    : `<span class="muted">${escapeHtml(t('acc.info_pass_hint'))}</span>`;
 
   const serverListStr = servers.map(s => escapeHtml(s.section)).join(', ') || escapeHtml(t('acc.none_lower'));
   document.getElementById('acc-modal-body').innerHTML = `
@@ -751,7 +794,7 @@ window.openAccountInfoByIndex = (idx) => {
       <div class="small"><strong>${escapeHtml(t('acc.info_ext_server'))}</strong> <code>${escapeHtml(hostExternal)}</code></div>
       <div class="small"><strong>${escapeHtml(t('acc.info_int_server'))}</strong> <code>${escapeHtml(hostInternal)}</code></div>
       <div class="small"><strong>${escapeHtml(t('acc.info_user'))}</strong> <code>${escapeHtml(acc.account)}</code></div>
-      <div class="small"><strong>${escapeHtml(t('acc.info_pass'))}</strong> <span class="muted">${escapeHtml(t('acc.info_pass_hint'))}</span></div>
+      <div class="small"><strong>${escapeHtml(t('acc.info_pass'))}</strong> ${passHtml}</div>
     </div>
     <div class="subcard">
       <div class="subcard-title">${t('acc.info_ports_title', { list: serverListStr })}</div>
@@ -759,12 +802,31 @@ window.openAccountInfoByIndex = (idx) => {
     </div>
   `;
 
+  if (localPassInfo?.isLocal && localPassInfo.password) {
+    let shown = false;
+    const passCodeEl = document.getElementById('acc-modal-local-pass');
+    const toggleBtn = document.getElementById('btn-acc-modal-toggle-pass');
+    const copyBtn = document.getElementById('btn-acc-modal-copy-pass');
+    toggleBtn?.addEventListener('click', () => {
+      shown = !shown;
+      passCodeEl.textContent = shown ? localPassInfo.password : '•'.repeat(16);
+      toggleBtn.textContent = shown ? t('oauth.pass_hide') : t('oauth.pass_show');
+    });
+    copyBtn?.addEventListener('click', async () => {
+      if (await copyToClipboard(localPassInfo.password)) {
+        toast(t('oauth.pass_copied'), 'success');
+      }
+    });
+  }
+
   document.getElementById('account-info-modal').classList.remove('hidden');
 };
 
-document.getElementById('btn-copy-acc-summary').addEventListener('click', () => {
+document.getElementById('btn-copy-acc-summary').addEventListener('click', async () => {
   if (!state.modalSummaryText) return;
-  navigator.clipboard.writeText(state.modalSummaryText).then(() => toast(t('acc.summary_copied'), 'success'));
+  if (await copyToClipboard(state.modalSummaryText)) {
+    toast(t('acc.summary_copied'), 'success');
+  }
 });
 
 window.prefillOAuthByIndex = (idx) => {
@@ -772,7 +834,15 @@ window.prefillOAuthByIndex = (idx) => {
   if (!acc) return;
   document.getElementById('oauth-email').value = acc.account;
   switchTab('oauth');
-  document.getElementById('oauth-password').focus();
+  if (isLocalPasswordMode()) {
+    const passEl = document.getElementById('oauth-password');
+    if (passEl && !passEl.value) {
+      passEl.value = generateLocalPassword();
+    }
+    syncOAuthPasswordUI();
+  } else {
+    document.getElementById('oauth-password').focus();
+  }
 };
 
 window.clearTokenByIndex = async (idx) => {
@@ -818,6 +888,92 @@ window.deleteAccountByIndex = async (idx, clearToken) => {
 };
 
 // ==================== OAUTH WIZARD ====================
+const LOCAL_PASS_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const LOCAL_PASS_LENGTH = 32;
+
+function generateLocalPassword(length = LOCAL_PASS_LENGTH) {
+  const maxByte = 256 - (256 % LOCAL_PASS_CHARSET.length);
+  const out = [];
+  const buf = new Uint8Array(length * 2);
+  while (out.length < length) {
+    window.crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < length; i += 1) {
+      if (buf[i] >= maxByte) continue;
+      out.push(LOCAL_PASS_CHARSET[buf[i] % LOCAL_PASS_CHARSET.length]);
+    }
+  }
+  return out.join('');
+}
+
+function isLocalPasswordMode() {
+  return !!document.getElementById('oauth-pass-mode-local')?.checked;
+}
+
+function syncOAuthPasswordUI() {
+  const passEl = document.getElementById('oauth-password');
+  const optManual = document.getElementById('oauth-pass-opt-manual');
+  const optLocal = document.getElementById('oauth-pass-opt-local');
+  const toggleBtn = document.getElementById('btn-oauth-toggle-pass');
+  const regenBtn = document.getElementById('btn-oauth-regen-pass');
+  const copyBtn = document.getElementById('btn-oauth-copy-pass');
+  const hintEl = document.getElementById('oauth-pass-hint');
+  if (!passEl) return;
+
+  const isLocal = isLocalPasswordMode();
+  optManual?.classList.toggle('selected', !isLocal);
+  optLocal?.classList.toggle('selected', isLocal);
+
+  passEl.type = state.oauthPassVisible ? 'text' : 'password';
+  passEl.classList.toggle('mono-input', isLocal || state.oauthPassVisible);
+  passEl.placeholder = isLocal ? t('oauth.pass_placeholder_local') : t('oauth.pass_placeholder');
+
+  if (toggleBtn) {
+    toggleBtn.textContent = state.oauthPassVisible ? t('oauth.pass_hide') : t('oauth.pass_show');
+  }
+  regenBtn?.classList.toggle('hidden', !isLocal);
+  copyBtn?.classList.toggle('hidden', !isLocal);
+  if (hintEl) {
+    hintEl.textContent = isLocal ? t('oauth.pass_hint_local') : t('oauth.pass_hint');
+  }
+}
+
+document.querySelectorAll('input[name="oauth-pass-mode"]').forEach((radio) => {
+  radio.addEventListener('change', () => {
+    const passEl = document.getElementById('oauth-password');
+    if (!passEl) return;
+    if (isLocalPasswordMode()) {
+      state.oauthManualDraft = passEl.value;
+      passEl.value = generateLocalPassword();
+      state.oauthPassVisible = true;
+    } else {
+      passEl.value = state.oauthManualDraft || '';
+      state.oauthPassVisible = false;
+    }
+    syncOAuthPasswordUI();
+  });
+});
+
+document.getElementById('btn-oauth-toggle-pass')?.addEventListener('click', () => {
+  state.oauthPassVisible = !state.oauthPassVisible;
+  syncOAuthPasswordUI();
+});
+
+document.getElementById('btn-oauth-regen-pass')?.addEventListener('click', () => {
+  const passEl = document.getElementById('oauth-password');
+  if (!passEl) return;
+  passEl.value = generateLocalPassword();
+  state.oauthPassVisible = true;
+  syncOAuthPasswordUI();
+});
+
+document.getElementById('btn-oauth-copy-pass')?.addEventListener('click', async () => {
+  const val = document.getElementById('oauth-password')?.value || '';
+  if (!val) return;
+  if (await copyToClipboard(val)) {
+    toast(t('oauth.pass_copied'), 'success');
+  }
+});
+
 function populateOAuthPorts(servers) {
   const sel = document.getElementById('oauth-port');
   const current = sel.value;
@@ -830,20 +986,31 @@ function populateOAuthPorts(servers) {
 document.getElementById('oauth-start-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const email = document.getElementById('oauth-email').value.trim();
-  const password = document.getElementById('oauth-password').value;
+  const useLocal = isLocalPasswordMode();
+  const passEl = document.getElementById('oauth-password');
+  let password = passEl.value;
+  if (useLocal && !password) {
+    password = generateLocalPassword();
+    passEl.value = password;
+  }
   const portVal = document.getElementById('oauth-port').value;
 
   stopOAuthPolling();
   document.getElementById('btn-oauth-start').disabled = true;
+  state.oauthPendingSubmit = { email, password, isLocal: useLocal };
   try {
     const sess = await api('/api/oauth/start', {
       method: 'POST',
       body: JSON.stringify({
         email,
         password,
+        use_local_password: useLocal,
         port: portVal ? parseInt(portVal, 10) : 0,
       }),
     });
+    if (sess.local_password) {
+      state.oauthPendingSubmit = { email, password: sess.local_password, isLocal: true };
+    }
     state.oauthSessionId = sess.id;
     document.getElementById('oauth-callback-input').value = '';
     renderOAuthSession(sess);
@@ -929,9 +1096,11 @@ document.getElementById('btn-copy-device-code').addEventListener('click', () => 
   navigator.clipboard.writeText(code).then(() => toast(t('common.code_copied'), 'success'));
 });
 
-document.getElementById('btn-copy-oauth-summary').addEventListener('click', () => {
+document.getElementById('btn-copy-oauth-summary').addEventListener('click', async () => {
   if (!state.oauthSummaryText) return;
-  navigator.clipboard.writeText(state.oauthSummaryText).then(() => toast(t('acc.summary_copied'), 'success'));
+  if (await copyToClipboard(state.oauthSummaryText)) {
+    toast(t('acc.summary_copied'), 'success');
+  }
 });
 
 function startOAuthPolling(id) {
@@ -1024,17 +1193,49 @@ function renderOAuthSession(sess) {
     const servers = (sess.matched_servers && sess.matched_servers.length > 0)
       ? sess.matched_servers
       : [{ section: `IMAP-${sess.port}`, protocol: 'IMAP', local_port: sess.port, local_tls: sess.use_tls, server_address: '', server_port: 0 }];
-    state.oauthSummaryText = buildAccountSummaryText(sess.email, servers);
+
+    const emailKey = (sess.email || '').toLowerCase();
+    let localPassInfo = null;
+    if (sess.local_password) {
+      localPassInfo = { password: sess.local_password, isLocal: true };
+    } else if (state.oauthPendingSubmit && state.oauthPendingSubmit.email.toLowerCase() === emailKey) {
+      localPassInfo = { password: state.oauthPendingSubmit.password, isLocal: state.oauthPendingSubmit.isLocal };
+    } else if (state.recentLocalPasswords[emailKey]) {
+      localPassInfo = state.recentLocalPasswords[emailKey];
+    }
+    if (localPassInfo?.isLocal && localPassInfo.password) {
+      state.recentLocalPasswords[emailKey] = localPassInfo;
+    }
+
+    state.oauthSummaryText = buildAccountSummaryText(sess.email, servers, localPassInfo);
+
+    const passHintHtml = (localPassInfo?.isLocal && localPassInfo.password)
+      ? `<div class="row">
+          <strong>${escapeHtml(t('acc.info_pass'))}</strong>
+          <code class="mono-code">${escapeHtml(localPassInfo.password)}</code>
+          <button type="button" id="btn-copy-success-local-pass" class="btn btn-secondary btn-xs">${escapeHtml(t('oauth.pass_copy'))}</button>
+        </div>
+        <div class="muted">${escapeHtml(t('oauth.local_pass_save_note'))}</div>`
+      : `<div><strong>${escapeHtml(t('acc.info_user'))}</strong> <code>${escapeHtml(sess.email)}</code> · <strong>${escapeHtml(t('acc.info_pass'))}</strong> ${escapeHtml(t('acc.info_pass_hint_oauth'))}</div>`;
 
     const serverListStr = servers.map(s => escapeHtml(s.section)).join(', ');
     document.getElementById('oauth-client-hints').innerHTML = `
       <div><strong>${escapeHtml(t('acc.info_ext_server'))}</strong> <code>${escapeHtml(hostIP)}</code></div>
       <div><strong>${escapeHtml(t('acc.info_int_server'))}</strong> <code>${escapeHtml(proxyHost)}</code></div>
-      <div><strong>${escapeHtml(t('acc.info_user'))}</strong> <code>${escapeHtml(sess.email)}</code> · <strong>${escapeHtml(t('acc.info_pass'))}</strong> ${escapeHtml(t('acc.info_pass_hint_oauth'))}</div>
+      ${(localPassInfo?.isLocal && localPassInfo.password) ? `<div><strong>${escapeHtml(t('acc.info_user'))}</strong> <code>${escapeHtml(sess.email)}</code></div>` : ''}
+      ${passHintHtml}
       <div style="margin-top:4px;"><strong>${t('acc.info_ports_title', { list: serverListStr })}</strong></div>
       ${renderPortsListHTML(servers, state.overview?.probes || [])}
       ${sess.imap_response ? `<div class="muted" style="margin-top:4px;">${escapeHtml(t('oauth.imap_response'))} <code>${escapeHtml(sess.imap_response)}</code></div>` : ''}
     `;
+
+    if (localPassInfo?.isLocal && localPassInfo.password) {
+      document.getElementById('btn-copy-success-local-pass')?.addEventListener('click', async () => {
+        if (await copyToClipboard(localPassInfo.password)) {
+          toast(t('oauth.pass_copied'), 'success');
+        }
+      });
+    }
   } else {
     okBox.classList.add('hidden');
   }

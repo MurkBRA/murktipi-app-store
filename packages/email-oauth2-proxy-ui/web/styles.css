@@ -63,6 +63,7 @@ code {
   position: sticky;
   top: 0;
   height: 100vh;
+  overflow-y: auto;
 }
 
 .sidebar-header {
@@ -85,13 +86,17 @@ code {
 .nav-item {
   display: flex;
   align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
   padding: 9px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
+  font-family: inherit;
   font-size: 13.5px;
   font-weight: 500;
+  line-height: 1.35;
   cursor: pointer;
   text-align: left;
   transition: all 0.15s ease;
@@ -352,6 +357,66 @@ input:focus, select:focus, textarea:focus {
   user-select: none;
 }
 .checkbox input { width: auto; accent-color: var(--primary); }
+
+.pass-mode-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pass-mode-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.pass-mode-option:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.pass-mode-option.selected,
+.pass-mode-option:has(input:checked) {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--text);
+}
+.pass-mode-option input[type="radio"] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+}
+
+.input-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.input-action-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.input-action-row .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.mono-input {
+  font-family: var(--mono) !important;
+  letter-spacing: 0.02em;
+}
+.mono-code {
+  font-family: var(--mono);
+  word-break: break-all;
+}
 
 .btn {
   display: inline-flex;
@@ -634,11 +699,36 @@ input:focus, select:focus, textarea:focus {
 
 /* Responsive */
 @media (max-width: 960px) {
-  .app-shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
-  .nav { flex-direction: row; overflow-x: auto; }
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .sidebar {
+    position: static;
+    height: auto;
+    align-self: start;
+    overflow-y: visible;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .nav {
+    flex-direction: row;
+    align-items: center;
+    flex: 0 0 auto;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nav-item {
+    flex: 0 0 auto;
+    align-self: center;
+    white-space: nowrap;
+  }
   .main { padding: 16px 14px 24px; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wizard-grid, .form-grid-3, .form-grid-2, .ports-actions-grid { grid-template-columns: 1fr; }
   .logs-card { height: calc(100vh - 240px); height: calc(100dvh - 240px); min-height: 300px; }
+}
+
+@media (max-width: 560px) {
+  .pass-mode-group { grid-template-columns: 1fr; }
 }

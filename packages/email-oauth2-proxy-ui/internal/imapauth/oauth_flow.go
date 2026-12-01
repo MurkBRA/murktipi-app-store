@@ -31,6 +31,7 @@ type AuthSession struct {
 	UseTLS         bool                 `json:"use_tls"`
 	CallbackPort   int                  `json:"callback_port"`
 	RedirectURI    string               `json:"redirect_uri,omitempty"`
+	LocalPassword  string               `json:"local_password,omitempty"`
 	Status         string               `json:"status"` // "connecting", "awaiting_user", "exchanging", "success", "error", "cancelled"
 	AuthURL        string               `json:"auth_url,omitempty"`
 	OAuthState     string               `json:"-"`
@@ -82,9 +83,40 @@ func NewManager(proxyHost, configPath, logPath string) *Manager {
 
 // StartRequest specifies inputs for starting a 1-click OAuth wizard session.
 type StartRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Port     int    `json:"port,omitempty"`
+	Email            string `json:"email"`
+	Password         string `json:"password"`
+	UseLocalPassword bool   `json:"use_local_password,omitempty"`
+	Port             int    `json:"port,omitempty"`
+}
+
+const (
+	localPasswordLength  = 32
+	localPasswordCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+)
+
+// GenerateLocalPassword returns a cryptographically random alphanumeric password of the requested length.
+func GenerateLocalPassword(length int) (string, error) {
+	if length <= 0 {
+		length = localPasswordLength
+	}
+	const maxByte = 256 - (256 % len(localPasswordCharset))
+	out := make([]byte, 0, length)
+	buf := make([]byte, length*2)
+	for len(out) < length {
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
+		}
+		for _, b := range buf {
+			if int(b) >= maxByte {
+				continue
+			}
+			out = append(out, localPasswordCharset[int(b)%len(localPasswordCharset)])
+			if len(out) == length {
+				break
+			}
+		}
+	}
+	return string(out), nil
 }
 
 var (
@@ -100,7 +132,15 @@ func (m *Manager) Start(req StartRequest) (*AuthSession, error) {
 	if email == "" || !strings.Contains(email, "@") {
 		return nil, fmt.Errorf("informe um endereço de e-mail válido")
 	}
-	if req.Password == "" {
+	password := req.Password
+	if req.UseLocalPassword && password == "" {
+		generated, err := GenerateLocalPassword(localPasswordLength)
+		if err != nil {
+			return nil, fmt.Errorf("erro ao gerar senha local: %w", err)
+		}
+		password = generated
+	}
+	if password == "" {
 		return nil, fmt.Errorf("informe uma senha local para criptografar o token desta conta")
 	}
 
@@ -143,6 +183,11 @@ func (m *Manager) Start(req StartRequest) (*AuthSession, error) {
 	id := randomID()
 	now := time.Now().UTC()
 
+	localPassword := ""
+	if req.UseLocalPassword {
+		localPassword = password
+	}
+
 	sess := &AuthSession{
 		ID:             id,
 		Email:          email,
@@ -150,6 +195,7 @@ func (m *Manager) Start(req StartRequest) (*AuthSession, error) {
 		UseTLS:         targetSrv.LocalTLS,
 		CallbackPort:   callbackPort,
 		RedirectURI:    redirectURI,
+		LocalPassword:  localPassword,
 		Status:         "connecting",
 		Message:        fmt.Sprintf("Conectando via IMAP em %s:%d...", m.proxyHost, targetSrv.LocalPort),
 		MatchedServers: matchedServers,
@@ -164,7 +210,7 @@ func (m *Manager) Start(req StartRequest) (*AuthSession, error) {
 	m.mu.Unlock()
 
 	go m.watchLogs(ctx, id, email, logOffset)
-	go m.runIMAPLogin(ctx, id, email, req.Password, targetSrv)
+	go m.runIMAPLogin(ctx, id, email, password, targetSrv)
 
 	return m.cloneSession(sess), nil
 }
