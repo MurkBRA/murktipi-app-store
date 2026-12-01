@@ -96,30 +96,75 @@ type StartRequest struct {
 
 const (
 	localPasswordLength  = 32
-	localPasswordCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	localPasswordUpper   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	localPasswordLower   = "abcdefghijklmnopqrstuvwxyz"
+	localPasswordDigits  = "0123456789"
+	localPasswordSpecial = "!@#$%^&*_-+=.?"
+	localPasswordCharset = localPasswordUpper + localPasswordLower + localPasswordDigits + localPasswordSpecial
 )
 
-// GenerateLocalPassword returns a cryptographically random alphanumeric password of the requested length.
+func randomUniformIndex(max int) (int, error) {
+	if max <= 1 {
+		return 0, nil
+	}
+	limit := 256 - (256 % max)
+	var b [1]byte
+	for {
+		if _, err := rand.Read(b[:]); err != nil {
+			return 0, err
+		}
+		if int(b[0]) < limit {
+			return int(b[0]) % max, nil
+		}
+	}
+}
+
+func pickRandomChar(alphabet string) (byte, error) {
+	idx, err := randomUniformIndex(len(alphabet))
+	if err != nil {
+		return 0, err
+	}
+	return alphabet[idx], nil
+}
+
+// GenerateLocalPassword returns a cryptographically random 32-character password containing
+// uppercase letters, lowercase letters, digits, and special characters.
 func GenerateLocalPassword(length int) (string, error) {
 	if length <= 0 {
 		length = localPasswordLength
 	}
-	const maxByte = 256 - (256 % len(localPasswordCharset))
+	required := []string{
+		localPasswordUpper,
+		localPasswordLower,
+		localPasswordDigits,
+		localPasswordSpecial,
+		localPasswordSpecial,
+	}
 	out := make([]byte, 0, length)
-	buf := make([]byte, length*2)
-	for len(out) < length {
-		if _, err := rand.Read(buf); err != nil {
+	for _, cls := range required {
+		if len(out) >= length {
+			break
+		}
+		ch, err := pickRandomChar(cls)
+		if err != nil {
 			return "", err
 		}
-		for _, b := range buf {
-			if int(b) >= maxByte {
-				continue
-			}
-			out = append(out, localPasswordCharset[int(b)%len(localPasswordCharset)])
-			if len(out) == length {
-				break
-			}
+		out = append(out, ch)
+	}
+	for len(out) < length {
+		ch, err := pickRandomChar(localPasswordCharset)
+		if err != nil {
+			return "", err
 		}
+		out = append(out, ch)
+	}
+	// Cryptographic Fisher-Yates shuffle
+	for i := len(out) - 1; i > 0; i-- {
+		j, err := randomUniformIndex(i + 1)
+		if err != nil {
+			return "", err
+		}
+		out[i], out[j] = out[j], out[i]
 	}
 	return string(out), nil
 }

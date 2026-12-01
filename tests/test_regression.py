@@ -47,6 +47,7 @@ Tracker:
 - REG-040: Email OAuth2 Proxy UI OAuth wizard must provide a local password option that auto-generates a 32-character password
 - REG-041: Email OAuth2 Proxy UI must reset OAuth wizard fields and status only when launched from Dashboard account row (never on nav/menu tab switch)
 - REG-042: Email OAuth2 Proxy UI must deduplicate OAuth callback submissions and wait for proxy IMAP outcome before reporting errors
+- REG-043: Email OAuth2 Proxy UI copy buttons must use HTTP-safe copyToClipboard fallback and local passwords must include special characters
 """
 
 import re
@@ -994,4 +995,17 @@ def test_reg_042_email_oauth2_proxy_ui_callback_waits_and_deduplicates(repo_root
     assert "awaitingCallback" in js_text
     assert "waitSessionOutcome" in go_text
     assert "callbackSent" in go_text
+
+
+def test_reg_043_email_oauth2_proxy_ui_http_clipboard_and_special_char_passwords(repo_root):
+    """[REG-043] All copy actions must route through copyWithToast/copyToClipboard (for HTTP LAN access)
+    and 32-character local passwords must include special characters in both frontend and backend."""
+    js_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "web" / "app.js").read_text(encoding="utf-8")
+    go_text = (repo_root / "packages" / "email-oauth2-proxy-ui" / "internal" / "imapauth" / "oauth_flow.go").read_text(encoding="utf-8")
+
+    # navigator.clipboard must only appear inside copyToClipboard()
+    assert js_text.count("navigator.clipboard") == 2
+    assert "copyWithToast" in js_text
+    assert "LOCAL_PASS_SPECIAL" in js_text
+    assert "localPasswordSpecial" in go_text
 

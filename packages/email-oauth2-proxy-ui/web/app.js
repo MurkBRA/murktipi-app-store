@@ -202,14 +202,25 @@ async function copyToClipboard(text) {
       return true;
     } catch (_) {}
   }
+  const prevFocus = document.activeElement;
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.setAttribute('readonly', '');
   ta.style.position = 'fixed';
-  ta.style.top = '-9999px';
-  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  ta.style.left = '0';
+  ta.style.width = '2em';
+  ta.style.height = '2em';
+  ta.style.padding = '0';
+  ta.style.border = 'none';
+  ta.style.outline = 'none';
+  ta.style.boxShadow = 'none';
+  ta.style.background = 'transparent';
+  ta.style.opacity = '0';
   document.body.appendChild(ta);
+  ta.focus({ preventScroll: true });
   ta.select();
+  ta.setSelectionRange(0, text.length);
   let ok = false;
   try {
     ok = document.execCommand('copy');
@@ -217,7 +228,21 @@ async function copyToClipboard(text) {
     ok = false;
   }
   ta.remove();
+  if (prevFocus && typeof prevFocus.focus === 'function') {
+    try {
+      prevFocus.focus({ preventScroll: true });
+    } catch (_) {}
+  }
   return ok;
+}
+
+async function copyWithToast(text, successKey) {
+  if (!text) return;
+  if (await copyToClipboard(text)) {
+    toast(t(successKey), 'success');
+  } else {
+    toast(t('common.copy_failed'), 'error');
+  }
 }
 
 function buildAccountSummaryText(email, servers, localPassInfo) {
@@ -557,12 +582,12 @@ window.openPendingPopupByIndex = (idx) => {
 
 window.copyPendingURLByIndex = (idx) => {
   const p = state.pendingAuths[idx];
-  if (p) navigator.clipboard.writeText(p.auth_url).then(() => toast(t('common.link_copied'), 'success'));
+  if (p) copyWithToast(p.auth_url, 'common.link_copied');
 };
 
 window.copyPendingCodeByIndex = (idx) => {
   const p = state.pendingAuths[idx];
-  if (p && p.device_code) navigator.clipboard.writeText(p.device_code).then(() => toast(t('common.code_copied'), 'success'));
+  if (p && p.device_code) copyWithToast(p.device_code, 'common.code_copied');
 };
 
 async function submitPendingCallback(idx, urlVal) {
@@ -748,9 +773,20 @@ function renderDashboard(data) {
               <button class="btn btn-primary btn-xs" onclick="prefillOAuthByIndex(${idx})">${escapeHtml(t('dash.btn_auth'))}</button>
             </div>`);
 
+      const formatAccountExpiryHTML = () => {
+        const formatted = formatUnix(a.access_token_expiry);
+        if (a.has_refresh_token && a.access_token_expiry) {
+          if (Math.floor(Date.now() / 1000) >= a.access_token_expiry) {
+            return `<span title="${escapeHtml(t('dash.expires_prefix', { val: formatted }))}">${escapeHtml(t('dash.expires_auto_next'))}</span>`;
+          }
+          return `${escapeHtml(t('dash.expires_prefix', { val: formatted }))} <span class="muted">(${escapeHtml(t('dash.auto_renews'))})</span>`;
+        }
+        return escapeHtml(t('dash.expires_prefix', { val: formatted }));
+      };
+
       const timeInfo = a.is_catch_all
         ? `<span class="muted small">Client: ${escapeHtml((a.client_id || '').slice(0, 22))}…</span>`
-        : `<div class="small">${escapeHtml(t('dash.expires_prefix', { val: formatUnix(a.access_token_expiry) }))}</div><div class="muted small">${escapeHtml(t('dash.last_used_prefix', { val: formatUnix(a.last_activity) }))}</div>`;
+        : `<div class="small">${formatAccountExpiryHTML()}</div><div class="muted small">${escapeHtml(t('dash.last_used_prefix', { val: formatUnix(a.last_activity) }))}</div>`;
 
       const actions = `<button class="btn btn-danger btn-xs" onclick="deleteAccountByIndex(${idx}, ${!a.is_catch_all})">${escapeHtml(t('dash.btn_remove'))}</button>`;
 
@@ -802,8 +838,11 @@ window.openAccountInfoByIndex = (idx) => {
 
   document.getElementById('acc-modal-title').textContent = acc.account;
   const statusStr = acc.token_status === 'authenticated' ? t('dash.status_authenticated') : acc.token_status;
+  const expiryText = (acc.has_refresh_token && acc.access_token_expiry && Math.floor(Date.now() / 1000) >= acc.access_token_expiry)
+    ? t('dash.expires_auto_next')
+    : t('dash.expires_prefix', { val: formatUnix(acc.access_token_expiry) });
   document.getElementById('acc-modal-sub').textContent =
-    `Status: ${statusStr} · ${t('dash.expires_prefix', { val: formatUnix(acc.access_token_expiry) })} · ${t('dash.last_used_prefix', { val: formatUnix(acc.last_activity) })}`;
+    `Status: ${statusStr} · ${expiryText} · ${t('dash.last_used_prefix', { val: formatUnix(acc.last_activity) })}`;
 
   const passHtml = (localPassInfo?.isLocal && localPassInfo.password)
     ? `<span class="row" style="display:inline-flex;">
@@ -838,21 +877,16 @@ window.openAccountInfoByIndex = (idx) => {
       passCodeEl.textContent = shown ? localPassInfo.password : '•'.repeat(16);
       toggleBtn.textContent = shown ? t('oauth.pass_hide') : t('oauth.pass_show');
     });
-    copyBtn?.addEventListener('click', async () => {
-      if (await copyToClipboard(localPassInfo.password)) {
-        toast(t('oauth.pass_copied'), 'success');
-      }
+    copyBtn?.addEventListener('click', () => {
+      copyWithToast(localPassInfo.password, 'oauth.pass_copied');
     });
   }
 
   document.getElementById('account-info-modal').classList.remove('hidden');
 };
 
-document.getElementById('btn-copy-acc-summary').addEventListener('click', async () => {
-  if (!state.modalSummaryText) return;
-  if (await copyToClipboard(state.modalSummaryText)) {
-    toast(t('acc.summary_copied'), 'success');
-  }
+document.getElementById('btn-copy-acc-summary').addEventListener('click', () => {
+  copyWithToast(state.modalSummaryText, 'acc.summary_copied');
 });
 
 function resetOAuthWizard(prefillEmail = '') {
@@ -979,19 +1013,44 @@ window.deleteAccountByIndex = async (idx, clearToken) => {
 };
 
 // ==================== OAUTH WIZARD ====================
-const LOCAL_PASS_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const LOCAL_PASS_UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const LOCAL_PASS_LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const LOCAL_PASS_DIGITS = '0123456789';
+const LOCAL_PASS_SPECIAL = '!@#$%^&*_-+=.?';
+const LOCAL_PASS_CHARSET = LOCAL_PASS_UPPER + LOCAL_PASS_LOWER + LOCAL_PASS_DIGITS + LOCAL_PASS_SPECIAL;
 const LOCAL_PASS_LENGTH = 32;
 
+function cryptoRandomIndex(max) {
+  if (max <= 1) return 0;
+  const limit = 256 - (256 % max);
+  const byte = new Uint8Array(1);
+  while (true) {
+    window.crypto.getRandomValues(byte);
+    if (byte[0] < limit) return byte[0] % max;
+  }
+}
+
 function generateLocalPassword(length = LOCAL_PASS_LENGTH) {
-  const maxByte = 256 - (256 % LOCAL_PASS_CHARSET.length);
+  const required = [
+    LOCAL_PASS_UPPER,
+    LOCAL_PASS_LOWER,
+    LOCAL_PASS_DIGITS,
+    LOCAL_PASS_SPECIAL,
+    LOCAL_PASS_SPECIAL,
+  ];
   const out = [];
-  const buf = new Uint8Array(length * 2);
+  for (const cls of required) {
+    if (out.length >= length) break;
+    out.push(cls[cryptoRandomIndex(cls.length)]);
+  }
   while (out.length < length) {
-    window.crypto.getRandomValues(buf);
-    for (let i = 0; i < buf.length && out.length < length; i += 1) {
-      if (buf[i] >= maxByte) continue;
-      out.push(LOCAL_PASS_CHARSET[buf[i] % LOCAL_PASS_CHARSET.length]);
-    }
+    out.push(LOCAL_PASS_CHARSET[cryptoRandomIndex(LOCAL_PASS_CHARSET.length)]);
+  }
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = cryptoRandomIndex(i + 1);
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
   }
   return out.join('');
 }
@@ -1057,12 +1116,9 @@ document.getElementById('btn-oauth-regen-pass')?.addEventListener('click', () =>
   syncOAuthPasswordUI();
 });
 
-document.getElementById('btn-oauth-copy-pass')?.addEventListener('click', async () => {
+document.getElementById('btn-oauth-copy-pass')?.addEventListener('click', () => {
   const val = document.getElementById('oauth-password')?.value || '';
-  if (!val) return;
-  if (await copyToClipboard(val)) {
-    toast(t('oauth.pass_copied'), 'success');
-  }
+  copyWithToast(val, 'oauth.pass_copied');
 });
 
 function populateOAuthPorts(servers) {
@@ -1243,20 +1299,16 @@ window.addEventListener('message', async (ev) => {
 });
 
 document.getElementById('btn-copy-auth-url').addEventListener('click', () => {
-  if (!state.oauthAuthURL) return;
-  navigator.clipboard.writeText(state.oauthAuthURL).then(() => toast(t('common.link_copied'), 'success'));
+  copyWithToast(state.oauthAuthURL, 'common.link_copied');
 });
 
 document.getElementById('btn-copy-device-code').addEventListener('click', () => {
   const code = document.getElementById('oauth-device-code').textContent;
-  navigator.clipboard.writeText(code).then(() => toast(t('common.code_copied'), 'success'));
+  copyWithToast(code, 'common.code_copied');
 });
 
-document.getElementById('btn-copy-oauth-summary').addEventListener('click', async () => {
-  if (!state.oauthSummaryText) return;
-  if (await copyToClipboard(state.oauthSummaryText)) {
-    toast(t('acc.summary_copied'), 'success');
-  }
+document.getElementById('btn-copy-oauth-summary').addEventListener('click', () => {
+  copyWithToast(state.oauthSummaryText, 'acc.summary_copied');
 });
 
 function startOAuthPolling(id) {
@@ -1386,10 +1438,8 @@ function renderOAuthSession(sess) {
     `;
 
     if (localPassInfo?.isLocal && localPassInfo.password) {
-      document.getElementById('btn-copy-success-local-pass')?.addEventListener('click', async () => {
-        if (await copyToClipboard(localPassInfo.password)) {
-          toast(t('oauth.pass_copied'), 'success');
-        }
+      document.getElementById('btn-copy-success-local-pass')?.addEventListener('click', () => {
+        copyWithToast(localPassInfo.password, 'oauth.pass_copied');
       });
     }
   } else {
@@ -1802,7 +1852,7 @@ async function applyDockerPorts(mode) {
 document.getElementById('btn-open-ports-modal').addEventListener('click', openPortsModal);
 document.getElementById('btn-ports-check-all').addEventListener('click', () => checkAllDockerPorts(false));
 document.getElementById('btn-copy-ports-yaml').addEventListener('click', () => {
-  navigator.clipboard.writeText(document.getElementById('ports-yaml-preview').value).then(() => toast(t('ports.yaml_copied'), 'success'));
+  copyWithToast(document.getElementById('ports-yaml-preview').value, 'ports.yaml_copied');
 });
 document.getElementById('btn-ports-apply-compose-only').addEventListener('click', () => applyDockerPorts('compose_only'));
 document.getElementById('btn-ports-apply-docker').addEventListener('click', () => applyDockerPorts('docker_only'));

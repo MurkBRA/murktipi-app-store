@@ -252,10 +252,23 @@ func TestGenerateLocalPasswordAndAutoLocalStart(t *testing.T) {
 		if len(pw) != 32 {
 			t.Fatalf("expected length 32, got %d (%q)", len(pw), pw)
 		}
+		var hasUpper, hasLower, hasDigit, hasSpecial bool
 		for _, ch := range pw {
-			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
-				t.Fatalf("unexpected non-alphanumeric char %q in %q", ch, pw)
+			switch {
+			case ch >= 'A' && ch <= 'Z':
+				hasUpper = true
+			case ch >= 'a' && ch <= 'z':
+				hasLower = true
+			case ch >= '0' && ch <= '9':
+				hasDigit = true
+			case strings.ContainsRune(localPasswordSpecial, ch):
+				hasSpecial = true
+			default:
+				t.Fatalf("unexpected char %q in %q", ch, pw)
 			}
+		}
+		if !hasUpper || !hasLower || !hasDigit || !hasSpecial {
+			t.Fatalf("expected upper, lower, digit, and special chars in %q", pw)
 		}
 		if seen[pw] {
 			t.Fatalf("duplicate password generated: %s", pw)
