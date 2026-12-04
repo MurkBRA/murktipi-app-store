@@ -8,6 +8,16 @@ on:
       - 'apps/email-oauth2-proxy-ui/config.json'
       - 'apps/email-oauth2-proxy-ui/docker-compose.yml'
       - '.github/workflows/docker-email-oauth2-proxy-ui.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'packages/email-oauth2-proxy-ui/**'
+      - 'apps/email-oauth2-proxy-ui/config.json'
+      - 'apps/email-oauth2-proxy-ui/docker-compose.yml'
+      - '.github/workflows/docker-email-oauth2-proxy-ui.yml'
+  schedule:
+    # Weekly rebuild to pick up Go/CA-cert updates
+    - cron: '0 3 * * 0'
   workflow_dispatch:
 
 env:
@@ -46,7 +56,74 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Build local linux/amd64 image for verification & Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/email-oauth2-proxy-ui
+          file: packages/email-oauth2-proxy-ui/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: email-oauth2-proxy-ui:ci-test
+          cache-from: type=gha,scope=email-oauth2-proxy-ui
+          cache-to: type=gha,mode=max,scope=email-oauth2-proxy-ui
+
+      - name: Report image size and run runtime smoke tests
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect email-oauth2-proxy-ui:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.2f}')")
+          echo "### Email OAuth2 Proxy UI Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+          docker images email-oauth2-proxy-ui:ci-test
+          docker history --no-trunc=false email-oauth2-proxy-ui:ci-test
+
+          TMP_CFG=$(mktemp -d)
+          TMP_CMP=$(mktemp -d)
+          cleanup() {
+            docker rm -f email-ui-smoke >/dev/null 2>&1 || true
+            rm -rf "$TMP_CFG" "$TMP_CMP"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name email-ui-smoke \
+            -p 127.0.0.1:18090:8090 \
+            -v "${TMP_CFG}:/config" \
+            -v "${TMP_CMP}:/compose" \
+            email-oauth2-proxy-ui:ci-test
+
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18090/api/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:18090/api/health | grep -q '"status":"ok"'
+          docker exec email-ui-smoke /email-oauth2-proxy-ui -healthcheck
+
+          STOP_START=$(date +%s)
+          docker stop email-ui-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' email-ui-smoke)
+          echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
+          echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
+          test "$EXIT_CODE" = "0"
+          test "$STOP_ELAPSED" -lt 5
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'email-oauth2-proxy-ui:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
       - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -54,6 +131,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract Docker metadata
+        if: github.event_name != 'pull_request'
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -64,13 +142,16 @@ jobs:
             type=sha,prefix=sha-
 
       - name: Build and push multi-arch image
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: packages/email-oauth2-proxy-ui
           file: packages/email-oauth2-proxy-ui/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=email-oauth2-proxy-ui
+          cache-to: type=gha,mode=max,scope=email-oauth2-proxy-ui

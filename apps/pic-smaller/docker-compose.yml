@@ -11,11 +11,11 @@ services:
     environment:
       - TZ=${TZ}
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/"]
+      test: ["CMD", "/pic-smaller-server", "-healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      start_period: 10s
     networks:
       - tipi_main_network
     x-runtipi:

@@ -49,6 +49,8 @@ Tracker:
 - REG-042: Email OAuth2 Proxy UI must deduplicate OAuth callback submissions and wait for proxy IMAP outcome before reporting errors
 - REG-043: Email OAuth2 Proxy UI copy buttons must use HTTP-safe copyToClipboard fallback and local passwords must include special characters
 - REG-044: Camoufox Docker build must follow multi-stage slim best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 without systemd, ELF strip, non-root 65532 drop, fast SIGTERM shutdown, Trivy scan, Dependabot)
+- REG-045: Email OAuth2 Proxy UI Docker build must follow best practices (.dockerignore, digest-pinned Go builder, BuildKit cache, STOPSIGNAL SIGTERM, smoke test, Trivy scan, SBOM/provenance, Dependabot)
+- REG-046: Pic Smaller must build pure static Next.js export into a zero-QEMU Go FROM scratch image as non-root USER 65532:65532 with explicit WASM/JS MIME types, built-in -healthcheck, Trivy scan, SBOM/provenance, and Dependabot
 """
 
 import re
@@ -1056,5 +1058,82 @@ def test_reg_044_camoufox_docker_best_practices_multistage_nonroot_and_trivy(rep
     dep_data = yaml.safe_load(dep_path.read_text(encoding="utf-8"))
     docker_updates = [u for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"]
     assert any(u.get("directory") == "/packages/camoufox" for u in docker_updates)
+
+
+def test_reg_045_email_oauth2_proxy_ui_docker_best_practices_and_trivy(repo_root):
+    """[REG-045] Keep ghcr.io/murkbra/email-oauth2-proxy-ui reproducible, minimal, and scanned:
+    deny-by-default .dockerignore, digest-pinned Go builder without QEMU, BuildKit go-build cache,
+    STOPSIGNAL SIGTERM, smoke test, Trivy scan, SBOM/provenance, and Dependabot entry."""
+    import yaml
+
+    pkg_dir = repo_root / "packages" / "email-oauth2-proxy-ui"
+    di_path = pkg_dir / ".dockerignore"
+    assert di_path.exists(), "[REG-045] Missing packages/email-oauth2-proxy-ui/.dockerignore"
+    di_lines = [l.strip() for l in di_path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
+    assert di_lines[0] == "*"
+    assert "**/*_test.go" in di_lines
+
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS builder", df_text)
+    assert "FROM scratch" in df_text
+    assert "--mount=type=cache,target=/root/.cache/go-build" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+
+    wf_path = repo_root / ".github" / "workflows" / "docker-email-oauth2-proxy-ui.yml"
+    wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "schedule" in wf_data.get(True, wf_data.get("on", {}))
+    assert "setup-qemu-action" not in wf_text
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text
+    assert 'test "$EXIT_CODE" = "0"' in wf_text
+
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/email-oauth2-proxy-ui" in docker_dirs
+
+
+def test_reg_046_pic_smaller_scratch_static_export_nonroot_no_qemu_and_trivy(repo_root, get_app_compose):
+    """[REG-046] Pic Smaller is a 100% client-side WebAssembly app; keep its Docker image
+    minimal (~6-7 MiB) via Next.js static export + Go static server in FROM scratch as USER 65532:65532
+    without QEMU, Node.js runtime, or sharp bloat, with explicit WASM MIME types and Trivy scanning."""
+    import yaml
+
+    pkg_dir = repo_root / "packages" / "pic-smaller"
+    di_path = pkg_dir / ".dockerignore"
+    assert di_path.exists(), "[REG-046] Missing packages/pic-smaller/.dockerignore"
+    di_lines = [l.strip() for l in di_path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
+    assert di_lines[0] == "*"
+
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM node:22-alpine@sha256:[0-9a-f]{64} AS web-builder", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS server-builder", df_text)
+    assert "npm run build:pages" in df_text
+    assert "FROM scratch" in df_text
+    assert "USER 65532:65532" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert 'CMD ["/pic-smaller-server", "-healthcheck"]' in df_text
+
+    go_text = (pkg_dir / "main.go").read_text(encoding="utf-8")
+    assert '".wasm":  "application/wasm"' in go_text
+    assert '".mjs":   "text/javascript; charset=utf-8"' in go_text
+
+    svc = get_app_compose("pic-smaller")["services"]["pic-smaller"]
+    assert svc["healthcheck"]["test"] == ["CMD", "/pic-smaller-server", "-healthcheck"]
+
+    wf_path = repo_root / ".github" / "workflows" / "docker-pic-smaller.yml"
+    wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "schedule" in wf_data.get(True, wf_data.get("on", {}))
+    assert "setup-qemu-action" not in wf_text
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "application/wasm" in wf_text
+    assert 'test "$IMAGE_USER" = "65532:65532"' in wf_text
+    assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text
+
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/pic-smaller" in docker_dirs
+
 
 

@@ -77,22 +77,29 @@ def test_email_oauth2_proxy_ui_compose_structure(get_app_config, get_app_compose
 def test_email_oauth2_proxy_ui_dockerfile_and_workflow(repo_root):
     src_dir = repo_root / "packages" / "email-oauth2-proxy-ui"
     dockerfile = src_dir / "Dockerfile"
+    dockerignore = src_dir / ".dockerignore"
     workflow = repo_root / ".github" / "workflows" / "docker-email-oauth2-proxy-ui.yml"
 
     assert (src_dir / "go.mod").exists()
     assert (src_dir / "main.go").exists()
+    assert dockerignore.exists()
     assert dockerfile.exists()
     assert workflow.exists()
 
     df_text = dockerfile.read_text(encoding="utf-8")
-    assert "FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder" in df_text
+    assert "FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:" in df_text
+    assert "AS builder" in df_text
     assert "FROM scratch" in df_text
     assert "GOOS=${TARGETOS} GOARCH=${TARGETARCH}" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
 
     wf_text = workflow.read_text(encoding="utf-8")
     assert "ghcr.io" in wf_text
     assert "murkbra/email-oauth2-proxy-ui" in wf_text
     assert "setup-qemu-action" not in wf_text
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "sbom: true" in wf_text
+    assert "provenance: mode=max" in wf_text
 
 
 def test_email_oauth2_proxy_ui_logo_is_square_jpg(apps_dir):

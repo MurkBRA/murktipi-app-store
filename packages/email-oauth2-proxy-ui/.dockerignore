@@ -1,0 +1,11 @@
+# Deny-by-default build context: only include Go sources and embedded web assets.
+*
+!Dockerfile
+!go.mod
+!go.sum
+!main.go
+!internal/
+!internal/**
+!web/
+!web/**
+**/*_test.go

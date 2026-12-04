@@ -53,3 +53,8 @@ jobs:
         working-directory: packages/email-oauth2-proxy-ui
         run: |
           go test -v ./...
+
+      - name: Run Go Unit Tests (pic-smaller)
+        working-directory: packages/pic-smaller
+        run: |
+          go test -v ./...

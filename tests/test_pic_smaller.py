@@ -41,9 +41,20 @@ def test_pic_smaller_compose_and_workflow(repo_root, get_app_config, get_app_com
     assert "TZ=${TZ}" in env
 
     assert "healthcheck" in svc
+    assert svc["healthcheck"]["test"] == ["CMD", "/pic-smaller-server", "-healthcheck"]
     runtipi_cfg = svc.get("x-runtipi", {})
     assert runtipi_cfg.get("is_main") is True
     assert runtipi_cfg.get("internal_port") == 3000
+
+    pkg_dir = repo_root / "packages" / "pic-smaller"
+    for fname in (".dockerignore", "Dockerfile", "go.mod", "main.go", "main_test.go"):
+        assert (pkg_dir / fname).exists(), f"Missing packages/pic-smaller/{fname}"
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:" in df_text
+    assert "FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:" in df_text
+    assert "FROM scratch" in df_text
+    assert "USER 65532:65532" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
 
     workflow = repo_root / ".github" / "workflows" / "docker-pic-smaller.yml"
     assert workflow.exists(), "docker-pic-smaller.yml workflow must exist"
@@ -53,6 +64,10 @@ def test_pic_smaller_compose_and_workflow(repo_root, get_app_config, get_app_com
     assert "joye61/pic-smaller" in wf_text
     assert "linux/amd64,linux/arm64" in wf_text
     assert "steps.appver.outputs.version" in wf_text
+    assert "setup-qemu-action" not in wf_text
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "sbom: true" in wf_text
+    assert "provenance: mode=max" in wf_text
 
 
 def test_pic_smaller_logo_is_square_jpg(apps_dir):

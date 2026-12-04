@@ -8,7 +8,7 @@
   "description": "Lightweight Go Web UI for managing an existing Email OAuth2 Proxy installation on Runtipi. Provides 1-click OAuth authentication, external client OAuth monitoring, real-time port probing, provider presets, TLS/CA certificate generation, Docker port management, config editor, and live log streaming.",
   "short_desc": "Web UI manager for Email OAuth2 Proxy on Runtipi",
   "author": "MurkBRA",
-  "tipi_version": 5,
+  "tipi_version": 6,
   "version": "1.2.2",
   "source": "https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/email-oauth2-proxy-ui",
   "website": "https://github.com/MurkBRA/murktipi-app-store",
