@@ -5,7 +5,7 @@
 # Pic Smaller runs 100% client-side in WebAssembly (zero server API routes), so
 # `npm run build:pages` exports pure static assets without shipping Node.js/sharp.
 # =============================================================================
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web-builder
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-builder
 
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
