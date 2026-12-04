@@ -48,6 +48,7 @@ Tracker:
 - REG-041: Email OAuth2 Proxy UI must reset OAuth wizard fields and status only when launched from Dashboard account row (never on nav/menu tab switch)
 - REG-042: Email OAuth2 Proxy UI must deduplicate OAuth callback submissions and wait for proxy IMAP outcome before reporting errors
 - REG-043: Email OAuth2 Proxy UI copy buttons must use HTTP-safe copyToClipboard fallback and local passwords must include special characters
+- REG-044: Camoufox Docker build must follow multi-stage slim best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 without systemd, ELF strip, non-root 65532 drop, fast SIGTERM shutdown, Trivy scan, Dependabot)
 """
 
 import re
@@ -1008,4 +1009,52 @@ def test_reg_043_email_oauth2_proxy_ui_http_clipboard_and_special_char_passwords
     assert "copyWithToast" in js_text
     assert "LOCAL_PASS_SPECIAL" in js_text
     assert "localPasswordSpecial" in go_text
+
+
+def test_reg_044_camoufox_docker_best_practices_multistage_nonroot_and_trivy(repo_root):
+    """[REG-044] Keep ghcr.io/murkbra/camoufox lean, reproducible, secure, and fast-stopping:
+    deny-by-default .dockerignore, digest-pinned multi-stage build (python:3.12-slim-trixie -> debian:trixie-slim),
+    dbus-x11 to avoid systemd bloat, ELF strip + dead-artifact pruning, automatic UID 65532 drop,
+    clean exec-form healthcheck/SIGTERM shutdown, Trivy scanning, and Dependabot digest updates."""
+    import yaml
+
+    pkg_dir = repo_root / "packages" / "camoufox"
+    dockerignore = pkg_dir / ".dockerignore"
+    assert dockerignore.exists(), "[REG-044] Missing packages/camoufox/.dockerignore"
+    di_lines = [l.strip() for l in dockerignore.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
+    assert di_lines[0] == "*", "[REG-044] .dockerignore must use deny-by-default '*'"
+    for allowed in ("!requirements.txt", "!config_builder.py", "!proxy.mjs", "!server.py"):
+        assert allowed in di_lines
+
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"FROM python:3\.12-slim-trixie@sha256:[0-9a-f]{64} AS builder", df_text)
+    assert re.search(r"FROM debian:trixie-slim@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert "dbus-x11" in df_text, "[REG-044] Must include dbus-x11 so GTK3/dconf does not drag in systemd"
+    assert "strip --strip-unneeded" in df_text
+    assert "zstandard/_cffi" in df_text
+    assert "playwright/driver/package/lib/vite" in df_text
+    assert "groupadd --gid 65532 camoufox" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert 'CMD ["python", "-c", "import urllib.request;' in df_text
+    assert 'CMD ["python", "-u", "/app/server.py"]' in df_text
+
+    server_text = (pkg_dir / "server.py").read_text(encoding="utf-8")
+    assert "DEFAULT_NONROOT_UID = 65532" in server_text
+    assert "DEFAULT_NONROOT_GID = 65532" in server_text
+    assert "_STOP_EVENT" in server_text
+
+    wf_path = repo_root / ".github" / "workflows" / "docker-camoufox.yml"
+    wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "schedule" in wf_data.get(True, wf_data.get("on", {}))
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "PID1_UID" in wf_text and 'test "$PID1_UID" = "65532"' in wf_text
+    assert 'test "$EXIT_CODE" = "0"' in wf_text
+
+    dep_path = repo_root / ".github" / "dependabot.yml"
+    assert dep_path.exists(), "[REG-044] Missing .github/dependabot.yml for digest updates"
+    dep_data = yaml.safe_load(dep_path.read_text(encoding="utf-8"))
+    docker_updates = [u for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"]
+    assert any(u.get("directory") == "/packages/camoufox" for u in docker_updates)
+
 

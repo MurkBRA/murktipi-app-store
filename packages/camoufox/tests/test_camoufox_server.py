@@ -1,4 +1,8 @@
+import importlib
+import os
+import subprocess
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,6 +15,52 @@ from config_builder import (
     parse_slim_fonts,
     resolve_uid_gid,
 )
+
+
+def _import_server_with_stubs(monkeypatch):
+    """Import server.py without requiring camoufox/orjson wheels on the test host."""
+    stub_modules = {}
+
+    orjson_mod = types.ModuleType("orjson")
+    orjson_mod.dumps = lambda obj: b"{}"
+    stub_modules["orjson"] = orjson_mod
+
+    camoufox_pkg = types.ModuleType("camoufox")
+    exc_mod = types.ModuleType("camoufox.exceptions")
+    exc_mod.CamoufoxNotInstalled = type("CamoufoxNotInstalled", (Exception,), {})
+    fpgen_mod = types.ModuleType("camoufox.fpgen_model")
+    fpgen_mod.ensure_fpgen_model = lambda: None
+    geo_mod = types.ModuleType("camoufox.geolocation")
+    geo_mod.download_mmdb = lambda: None
+    geo_mod.get_mmdb_path = lambda: Path("/tmp/mmdb")
+    geo_mod.needs_update = lambda: False
+    pkgman_mod = types.ModuleType("camoufox.pkgman")
+    pkgman_mod.CamoufoxFetcher = object
+    pkgman_mod.camoufox_path = lambda download_if_missing=False: "/tmp/camoufox"
+    srv_mod = types.ModuleType("camoufox.server")
+    srv_mod.LAUNCH_SCRIPT = Path("/tmp/launchServer.js")
+    srv_mod.get_nodejs = lambda: "node"
+    srv_mod.to_camel_case_dict = lambda d: d
+    utils_mod = types.ModuleType("camoufox.utils")
+    utils_mod.launch_options = lambda **kw: kw
+    utils_mod.start_virtual_display = lambda headless, *_a: (None, headless)
+
+    stub_modules.update(
+        {
+            "camoufox": camoufox_pkg,
+            "camoufox.exceptions": exc_mod,
+            "camoufox.fpgen_model": fpgen_mod,
+            "camoufox.geolocation": geo_mod,
+            "camoufox.pkgman": pkgman_mod,
+            "camoufox.server": srv_mod,
+            "camoufox.utils": utils_mod,
+        }
+    )
+
+    for name, mod in stub_modules.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.delitem(sys.modules, "server", raising=False)
+    return importlib.import_module("server")
 
 
 def test_default_camoufox_kwargs():
@@ -70,3 +120,127 @@ def test_slim_fonts_and_uid_gid_resolution():
     assert resolve_uid_gid({"PUID": "1000", "PGID": "1000"}) == (1000, 1000)
     assert resolve_uid_gid({"PUID": "1000"}) == (1000, 1000)
     assert resolve_uid_gid({"PGID": "911"}) == (911, 911)
+
+
+def test_stop_process_terminates_immediately_without_stdin_wait(monkeypatch):
+    server = _import_server_with_stubs(monkeypatch)
+    events = []
+
+    class FakeProc:
+        stdin = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self, timeout=None):
+            events.append(("wait", timeout))
+            return 0
+
+        def kill(self):
+            events.append("kill")
+
+    server._stop_process(FakeProc(), close_stdin=False, graceful_timeout=3.0)
+    assert events == ["terminate", ("wait", 3.0)]
+
+
+def test_stop_process_closes_stdin_gracefully_before_terminate(monkeypatch):
+    server = _import_server_with_stubs(monkeypatch)
+    events = []
+
+    class FakeStdin:
+        closed = False
+
+        def close(self):
+            self.closed = True
+            events.append("stdin.close")
+
+    class FakeProc:
+        def __init__(self):
+            self.stdin = FakeStdin()
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self, timeout=None):
+            events.append(("wait", timeout))
+            return 0
+
+        def kill(self):
+            events.append("kill")
+
+    server._stop_process(FakeProc(), close_stdin=True, graceful_timeout=5.0)
+    assert events == ["stdin.close", ("wait", 5.0)]
+
+
+def test_stop_process_falls_back_to_kill_on_timeout(monkeypatch):
+    server = _import_server_with_stubs(monkeypatch)
+    events = []
+
+    class StuckProc:
+        stdin = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self, timeout=None):
+            events.append(("wait", timeout))
+            if "kill" not in events:
+                raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+            return -9
+
+        def kill(self):
+            events.append("kill")
+
+    server._stop_process(StuckProc(), close_stdin=False, graceful_timeout=2.0)
+    assert events == ["terminate", ("wait", 2.0), "kill", ("wait", 5)]
+
+
+def test_maybe_drop_privileges_defaults_to_65532(monkeypatch, tmp_path):
+    server = _import_server_with_stubs(monkeypatch)
+    exec_calls = []
+    chown_calls = []
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.delenv("_CAMOUFOX_PRIV_DROPPED", raising=False)
+    monkeypatch.delenv("PUID", raising=False)
+    monkeypatch.delenv("PGID", raising=False)
+    monkeypatch.setattr(server, "_chown_tree", lambda root, uid, gid: chown_calls.append((root, uid, gid)))
+    monkeypatch.setattr(server, "_BOOTSTRAP_STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(server.shutil, "which", lambda _name: "/usr/bin/setpriv")
+    monkeypatch.setattr(server.os, "execv", lambda path, argv: exec_calls.append((path, argv)))
+
+    # Avoid creating /config on Windows hosts by patching Path.mkdir
+    monkeypatch.setattr(Path, "mkdir", lambda self, *a, **kw: None)
+
+    server._maybe_drop_privileges()
+
+    assert chown_calls == [(Path("/config"), 65532, 65532)]
+    assert len(exec_calls) == 1
+    bin_path, argv = exec_calls[0]
+    assert bin_path == "/usr/bin/setpriv"
+    assert "--reuid=65532" in argv
+    assert "--regid=65532" in argv
+    assert "--clear-groups" in argv
+
+
+def test_maybe_drop_privileges_skips_when_explicitly_zero(monkeypatch):
+    server = _import_server_with_stubs(monkeypatch)
+    exec_calls = []
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.delenv("_CAMOUFOX_PRIV_DROPPED", raising=False)
+    monkeypatch.setenv("PUID", "0")
+    monkeypatch.setenv("PGID", "0")
+    monkeypatch.setattr(server.os, "execv", lambda path, argv: exec_calls.append((path, argv)))
+
+    server._maybe_drop_privileges()
+    assert exec_calls == []

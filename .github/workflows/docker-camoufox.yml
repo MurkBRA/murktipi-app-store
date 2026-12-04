@@ -8,6 +8,16 @@ on:
       - 'apps/camoufox/config.json'
       - 'apps/camoufox/docker-compose.yml'
       - '.github/workflows/docker-camoufox.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'packages/camoufox/**'
+      - 'apps/camoufox/config.json'
+      - 'apps/camoufox/docker-compose.yml'
+      - '.github/workflows/docker-camoufox.yml'
+  schedule:
+    # Weekly rebuild to pick up Debian security patches
+    - cron: '0 3 * * 0'
   workflow_dispatch:
 
 env:
@@ -53,7 +63,93 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Build local linux/amd64 image for verification & Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/camoufox
+          file: packages/camoufox/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: camoufox:ci-test
+          secrets: |
+            "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}"
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Report image size and run runtime smoke tests
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect camoufox:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "### Camoufox Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+          docker images camoufox:ci-test
+          docker history --no-trunc=false camoufox:ci-test
+
+          # Verify build tools, pip, and systemd are absent from runtime image
+          docker run --rm --entrypoint sh camoufox:ci-test -c '
+            ! command -v systemctl &&
+            ! command -v pip &&
+            ! command -v strip
+          '
+
+          TMP_CFG=$(mktemp -d)
+          sudo chown 0:0 "$TMP_CFG"
+          sudo chmod 0755 "$TMP_CFG"
+          cleanup() {
+            docker rm -f camoufox-smoke >/dev/null 2>&1 || true
+            sudo rm -rf "$TMP_CFG"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name camoufox-smoke \
+            -p 127.0.0.1:19223:9223 \
+            -v "${TMP_CFG}:/config" \
+            camoufox:ci-test
+
+          # Wait for proxy status page to respond
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19223/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:19223/ | grep -q "Camoufox Playwright Server"
+
+          # Verify /config bind mount was chowned and PID 1 dropped root to UID 65532
+          CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
+          echo "/config bind mount owner: ${CFG_OWNER}"
+          test "$CFG_OWNER" = "65532:65532"
+          PID1_UID=$(docker exec camoufox-smoke awk '/^Uid:/{print $2}' /proc/1/status)
+          echo "PID 1 effective/real UID: ${PID1_UID}"
+          test "$PID1_UID" = "65532"
+          echo "- Runtime PID 1 UID: **${PID1_UID}** (non-root verified, /config=${CFG_OWNER})" >> "$GITHUB_STEP_SUMMARY"
+
+          # Verify clean SIGTERM shutdown (exit code 0, well below Docker's 10s SIGKILL timeout)
+          STOP_START=$(date +%s)
+          docker stop camoufox-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' camoufox-smoke)
+          echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
+          echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
+          test "$EXIT_CODE" = "0"
+          test "$STOP_ELAPSED" -lt 8
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'camoufox:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
       - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -61,6 +157,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract Docker metadata
+        if: github.event_name != 'pull_request'
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -71,12 +168,15 @@ jobs:
             type=sha,prefix=sha-
 
       - name: Build and push multi-arch image
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: packages/camoufox
           file: packages/camoufox/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           secrets: |
             "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}"

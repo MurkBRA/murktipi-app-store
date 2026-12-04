@@ -10,7 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -29,40 +29,64 @@ from config_builder import (
     resolve_uid_gid,
 )
 
+DEFAULT_NONROOT_UID = 65532
+DEFAULT_NONROOT_GID = 65532
+
 _STOPPING = False
+_IN_BOOTSTRAP_DOWNLOAD = False
+_STOP_EVENT = threading.Event()
 _BOOTSTRAP_STATUS_FILE = Path(os.environ.get("BOOTSTRAP_STATUS_FILE") or "/tmp/camoufox-bootstrap.json")
 _SLIM_FONT_MAX_BYTES = 5 * 1024 * 1024
 _FONT_SUFFIXES = {".ttf", ".ttc", ".otf", ".woff", ".woff2"}
 
 
+def _chown_if_needed(path: Path, uid: int, gid: int) -> None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return
+    if st.st_uid != uid or st.st_gid != gid:
+        os.chown(path, uid, gid, follow_symlinks=False)
+
+
 def _chown_tree(root: Path, uid: int, gid: int) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    os.chown(root, uid, gid)
+    _chown_if_needed(root, uid, gid)
     for dirpath, dirnames, filenames in os.walk(root):
         base = Path(dirpath)
         for name in dirnames:
-            os.chown(base / name, uid, gid, follow_symlinks=False)
+            _chown_if_needed(base / name, uid, gid)
         for name in filenames:
-            os.chown(base / name, uid, gid, follow_symlinks=False)
+            _chown_if_needed(base / name, uid, gid)
 
 
 def _maybe_drop_privileges() -> None:
-    """Drop root privileges via setpriv when PUID/PGID is set so /config matches host ownership."""
+    """Drop root privileges via setpriv to UID/GID 65532 (or PUID/PGID) after fixing /config ownership."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         return
     if os.environ.get("_CAMOUFOX_PRIV_DROPPED") == "1":
         return
 
     ids = resolve_uid_gid()
-    if ids is None:
+    uid, gid = (DEFAULT_NONROOT_UID, DEFAULT_NONROOT_GID) if ids is None else ids
+    if uid == 0 and gid == 0:
         return
 
-    uid, gid = ids
-    _chown_tree(Path("/config"), uid, gid)
+    config_dir = Path("/config")
+    (config_dir / ".cache").mkdir(parents=True, exist_ok=True)
+    _chown_tree(config_dir, uid, gid)
+
+    for stale in (_BOOTSTRAP_STATUS_FILE, _BOOTSTRAP_STATUS_FILE.with_suffix(".tmp")):
+        try:
+            stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     setpriv_bin = shutil.which("setpriv") or "/usr/bin/setpriv"
     os.environ["_CAMOUFOX_PRIV_DROPPED"] = "1"
     os.environ.setdefault("HOME", "/config")
     os.environ.setdefault("XDG_CACHE_HOME", "/config/.cache")
+    print(f"[camoufox-supervisor] Dropping root privileges to uid={uid} gid={gid}", flush=True)
     os.execv(
         setpriv_bin,
         [
@@ -78,7 +102,11 @@ def _maybe_drop_privileges() -> None:
     )
 
 
-def _stop_process(proc: Optional[subprocess.Popen], close_stdin: bool = False) -> None:
+def _stop_process(
+    proc: Optional[subprocess.Popen],
+    close_stdin: bool = False,
+    graceful_timeout: float = 5.0,
+) -> None:
     if proc is None:
         return
     if close_stdin and proc.stdin and not proc.stdin.closed:
@@ -88,17 +116,24 @@ def _stop_process(proc: Optional[subprocess.Popen], close_stdin: bool = False) -
             pass
     if proc.poll() is not None:
         return
+    if close_stdin:
+        try:
+            proc.wait(timeout=graceful_timeout)
+            return
+        except subprocess.TimeoutExpired:
+            pass
     try:
-        proc.wait(timeout=10)
+        proc.terminate()
+    except OSError:
         return
-    except subprocess.TimeoutExpired:
-        pass
-    proc.terminate()
     try:
-        proc.wait(timeout=5)
+        proc.wait(timeout=graceful_timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def _stop_virtual_display(virtual_display: Any) -> None:
@@ -165,10 +200,13 @@ def _ensure_camoufox_runtime() -> bool:
                 flush=True,
             )
             try:
+                _set_bootstrap_download(True)
                 CamoufoxFetcher().install()
+                _set_bootstrap_download(False)
                 browser_dir = Path(camoufox_path(download_if_missing=False))
                 break
             except Exception as exc:
+                _set_bootstrap_download(False)
                 if _STOPPING or attempt >= len(delays):
                     _write_bootstrap_status("error", f"Failed to download Camoufox browser: {exc}")
                     raise
@@ -177,7 +215,8 @@ def _ensure_camoufox_runtime() -> bool:
                     f"[camoufox-supervisor] Download failed ({exc}); retrying in {wait_s}s...",
                     flush=True,
                 )
-                time.sleep(wait_s)
+                if _STOP_EVENT.wait(wait_s):
+                    return False
         assert browser_dir is not None
 
     if parse_slim_fonts():
@@ -190,9 +229,18 @@ def _ensure_camoufox_runtime() -> bool:
         if not mmdb_path.exists() or needs_update():
             _write_bootstrap_status("downloading", "Downloading GeoIP database into /config/.cache...")
             print("[camoufox-supervisor] Fetching GeoIP database on demand...", flush=True)
-            download_mmdb()
+            _set_bootstrap_download(True)
+            try:
+                download_mmdb()
+            finally:
+                _set_bootstrap_download(False)
 
     return True
+
+
+def _set_bootstrap_download(active: bool) -> None:
+    global _IN_BOOTSTRAP_DOWNLOAD
+    _IN_BOOTSTRAP_DOWNLOAD = active
 
 
 def _launch_camoufox_once() -> tuple[subprocess.Popen, Any]:
@@ -227,13 +275,27 @@ def main() -> int:
 
     _maybe_drop_privileges()
 
+    _STOPPING = False
+    _set_bootstrap_download(False)
+    _STOP_EVENT.clear()
+
     def handle_signal(signum, _frame):
-        global _STOPPING
+        global _STOPPING, _IN_BOOTSTRAP_DOWNLOAD
         print(f"[camoufox-supervisor] Received signal {signum}, shutting down...", flush=True)
         _STOPPING = True
+        _STOP_EVENT.set()
+        if _IN_BOOTSTRAP_DOWNLOAD:
+            _IN_BOOTSTRAP_DOWNLOAD = False
+            raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
+
+    if hasattr(os, "geteuid"):
+        print(
+            f"[camoufox-supervisor] Running as uid={os.geteuid()} gid={os.getegid()}",
+            flush=True,
+        )
 
     os.environ.setdefault("HOME", "/config")
     os.environ.setdefault("XDG_CACHE_HOME", "/config/.cache")
@@ -287,18 +349,17 @@ def main() -> int:
                         f"[camoufox-supervisor] Camoufox server exited ({camoufox_proc.returncode}), restarting in 2s...",
                         flush=True,
                     )
-                    time.sleep(2)
-                    if _STOPPING:
+                    if _STOP_EVENT.wait(2) or _STOPPING:
                         break
                 print("[camoufox-supervisor] Launching Camoufox Playwright server...", flush=True)
                 camoufox_proc, virtual_display = _launch_camoufox_once()
                 _write_bootstrap_status("ready", "Ready")
 
-            time.sleep(0.5)
+            _STOP_EVENT.wait(0.5)
     finally:
-        _stop_process(camoufox_proc, close_stdin=True)
+        _stop_process(camoufox_proc, close_stdin=True, graceful_timeout=5.0)
         _stop_virtual_display(virtual_display)
-        _stop_process(proxy_proc)
+        _stop_process(proxy_proc, close_stdin=False, graceful_timeout=3.0)
 
     return 0
 

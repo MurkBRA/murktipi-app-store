@@ -119,6 +119,7 @@ def test_camoufox_package_dockerfile_workflow_and_builder(repo_root, get_app_con
     config = get_app_config("camoufox")
     pkg_dir = repo_root / "packages" / "camoufox"
     for filename in (
+        ".dockerignore",
         "Dockerfile",
         "requirements.txt",
         "config_builder.py",
@@ -135,11 +136,17 @@ def test_camoufox_package_dockerfile_workflow_and_builder(repo_root, get_app_con
     assert "selkies" not in req_text.lower()
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM python:3.12-slim" in df_text
+    assert "FROM python:3.12-slim-trixie@sha256:" in df_text
+    assert "FROM debian:trixie-slim@sha256:" in df_text
+    assert "AS builder" in df_text and "AS runtime" in df_text
     assert "baseimage-selkies" not in df_text
     assert "ensure_fpgen_model" in df_text
+    assert "dbus-x11" in df_text
+    assert "strip --strip-unneeded" in df_text
     assert "xvfb" in df_text
     assert "camoufox fetch" not in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert 'CMD ["python", "-c", "import urllib.request;' in df_text
     assert "EXPOSE 9223" in df_text
 
     workflow = repo_root / ".github" / "workflows" / "docker-camoufox.yml"
@@ -149,6 +156,9 @@ def test_camoufox_package_dockerfile_workflow_and_builder(repo_root, get_app_con
     assert "murkbra/camoufox" in wf_text
     assert "linux/amd64,linux/arm64" in wf_text
     assert "steps.appver.outputs.version" in wf_text
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "sbom: true" in wf_text
+    assert "provenance: mode=max" in wf_text
 
     sys.path.insert(0, str(pkg_dir))
     try:

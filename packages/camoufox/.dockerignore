@@ -1,0 +1,7 @@
+# Deny-by-default build context: only copy explicitly required runtime/build files.
+*
+!Dockerfile
+!requirements.txt
+!config_builder.py
+!proxy.mjs
+!server.py
