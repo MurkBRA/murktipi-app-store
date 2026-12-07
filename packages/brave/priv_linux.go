@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -25,6 +26,9 @@ func maybeDropPrivileges(configDir string, defaultAutostart string, getenv func(
 		return nil
 	}
 
+	if err := ensureLocaleGenerated(getenv("LC_ALL")); err != nil {
+		log.Printf("[brave-supervisor] warning: locale generation failed: %v", err)
+	}
 	if err := ensureDirMode("/tmp/.X11-unix", 0o1777); err != nil {
 		log.Printf("[brave-supervisor] warning: /tmp/.X11-unix setup failed: %v", err)
 	}
@@ -58,6 +62,31 @@ func maybeDropPrivileges(configDir string, defaultAutostart string, getenv func(
 		exe,
 	}, os.Args[1:]...)
 	return syscall.Exec(setprivBin, argv, os.Environ())
+}
+
+func ensureLocaleGenerated(raw string) error {
+	lcAll := strings.TrimSpace(raw)
+	if lcAll == "" || lcAll == "POSIX" || strings.HasPrefix(lcAll, "C") {
+		return nil
+	}
+	wanted := strings.ToLower(stripUTF8Suffix(lcAll)) + ".utf8"
+	if out, err := exec.Command("locale", "-a").Output(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.EqualFold(strings.TrimSpace(line), wanted) || strings.EqualFold(strings.TrimSpace(line), lcAll) {
+				return nil
+			}
+		}
+	}
+	base, _, _ := strings.Cut(lcAll, ".")
+	if base == "" {
+		return nil
+	}
+	log.Printf("[brave-supervisor] Generating requested locale %s", lcAll)
+	cmd := exec.Command("localedef", "-i", base, "-c", "-f", "UTF-8", lcAll)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("localedef %s: %w (%s)", lcAll, err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func currentUIDGID() (int, int) {

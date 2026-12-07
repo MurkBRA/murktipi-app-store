@@ -17,10 +17,25 @@ case "$(printf '%s' "${PIXELFLUX_WAYLAND:-true}" | tr '[:upper:]' '[:lower:]')" 
     ;;
 esac
 
+# Enable Chromium's native user-namespace sandbox whenever the container allows
+# unprivileged user/pid/net namespaces (e.g. security_opt: seccomp:unconfined as
+# non-root UID 65532); otherwise fall back cleanly to --no-sandbox.
+SANDBOX_FLAG=""
+case "$(printf '%s' "${BRAVE_NO_SANDBOX:-false}" | tr '[:upper:]' '[:lower:]')" in
+  true|1|yes|on)
+    SANDBOX_FLAG="--no-sandbox"
+    ;;
+  *)
+    if [ "$(id -u)" = "0" ] || ! unshare --user --pid --net --fork --map-root-user true >/dev/null 2>&1; then
+      SANDBOX_FLAG="--no-sandbox"
+    fi
+    ;;
+esac
+
 # shellcheck disable=SC2086
 exec "$BIN" \
   --no-first-run \
-  --no-sandbox \
+  $SANDBOX_FLAG \
   --password-store=basic \
   --simulate-outdated-no-au='Tue, 31 Dec 2099 23:59:59 GMT' \
   --start-maximized \

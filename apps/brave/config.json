@@ -3,12 +3,13 @@
   "id": "brave",
   "name": "Brave",
   "port": 3003,
+  "https": true,
   "available": true,
   "categories": ["utilities", "network"],
-  "description": "Slim, privacy-focused Brave Browser container streamed via Selkies 2.3.0 (WebCodecs/WebAssembly HTML5 frontend) with real-time Opus audio, browser file upload/download, clipboard sync, all official Brave languages preserved, persistent /config profile, optional HTTP Basic Auth, and automatic non-root UID 65532 execution.",
-  "short_desc": "Slim Brave Browser with Selkies WebCodecs streaming, audio, and file transfer",
+  "description": "Slim, privacy-focused Brave Browser container streamed over HTTPS via Selkies 2.3.0 (WebCodecs/WebAssembly HTML5 frontend) with real-time Opus audio, browser file upload/download, clipboard sync, all official Brave languages preserved, persistent /config profile, optional HTTP Basic Auth, native Chromium sandbox support, and automatic non-root UID 65532 execution.",
+  "short_desc": "Slim Brave Browser with Selkies HTTPS streaming, audio, and file transfer",
   "author": "Brave Software",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "1.100.62",
   "source": "https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/brave",
   "website": "https://brave.com",
@@ -25,6 +26,42 @@
       "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
       "env_variable": "CONTAINER_NAME",
       "default": "brave",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "TZ",
+      "hint": "IANA timezone for the Brave browser session and container clock. Defaults to America/Sao_Paulo.",
+      "placeholder": "America/Sao_Paulo",
+      "env_variable": "TZ",
+      "default": "America/Sao_Paulo",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "LC_ALL",
+      "hint": "System and browser UI locale (UTF-8). Defaults to pt_BR.UTF-8; additional UTF-8 locales are generated automatically on startup.",
+      "placeholder": "pt_BR.UTF-8",
+      "env_variable": "LC_ALL",
+      "default": "pt_BR.UTF-8",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "GTK_THEME",
+      "hint": "GTK3 theme applied to browser dialogs and window chrome. Defaults to Adwaita:dark.",
+      "placeholder": "Adwaita:dark",
+      "env_variable": "GTK_THEME",
+      "default": "Adwaita:dark",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "BRAVE_CLI",
+      "hint": "Additional command-line flags passed to brave-browser on launch. Defaults to --force-dark-mode.",
+      "placeholder": "--force-dark-mode",
+      "env_variable": "BRAVE_CLI",
+      "default": "--force-dark-mode",
       "required": false
     },
     {

@@ -52,6 +52,7 @@ Tracker:
 - REG-045: Email OAuth2 Proxy UI Docker build must follow best practices (.dockerignore, digest-pinned Go builder, BuildKit cache, STOPSIGNAL SIGTERM, smoke test, Trivy scan, SBOM/provenance, Dependabot)
 - REG-046: Pic Smaller must build pure static Next.js export into a zero-QEMU Go FROM scratch image as non-root USER 65532:65532 with explicit WASM/JS MIME types, built-in -healthcheck, Trivy scan, SBOM/provenance, and Dependabot
 - REG-047: Brave slim Selkies image must avoid LSIO baseimage-selkies bloat, pin digest-locked multi-stage stages + SHA256-verified Selkies 2.3.0 with audio & file transfer, preserve all Brave locales, drop root to 65532 via Go supervisor, scan with Trivy, and track digests in Dependabot
+- REG-048: Brave must expose Selkies HTTPS port 3001 (config.json https=true + Traefik insecuretransport@file) for WebCodecs Secure Context, configure TZ/LC_ALL/GTK_THEME/BRAVE_CLI defaults with tzdata/locales support, and enable seccomp:unconfined with automatic Chromium userns sandbox detection
 """
 
 import re
@@ -1147,7 +1148,7 @@ def test_reg_047_brave_slim_selkies_multistage_nonroot_audio_files_and_trivy(rep
     svc = get_app_compose("brave")["services"]["brave"]
     assert svc["image"] == f"ghcr.io/murkbra/brave:{cfg['version']}"
     assert cfg["port"] == 3003
-    assert svc["x-runtipi"]["internal_port"] == 3000
+    assert svc["x-runtipi"]["internal_port"] == 3001
 
     pkg_dir = repo_root / "packages" / "brave"
     di_lines = [l.strip() for l in (pkg_dir / ".dockerignore").read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
@@ -1179,6 +1180,52 @@ def test_reg_047_brave_slim_selkies_multistage_nonroot_audio_files_and_trivy(rep
     dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
     assert "/packages/brave" in docker_dirs
+
+
+def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_root, get_app_config, get_app_compose):
+    """[REG-048] Selkies WebCodecs requires a browser Secure Context (HTTPS) on non-localhost IPs;
+    keep config.json https=true, map ${APP_PORT}:3001 with Traefik insecuretransport@file,
+    include tzdata/locales for TZ/LC_ALL defaults, GTK_THEME/BRAVE_CLI dark mode defaults, and
+    security_opt seccomp:unconfined with safe userns sandbox auto-detection in wrapped-brave."""
+    cfg = get_app_config("brave")
+    svc = get_app_compose("brave")["services"]["brave"]
+
+    assert cfg.get("https") is True, "[REG-048] config.json must set https: true so Runtipi opens https://"
+    assert cfg.get("tipi_version", 0) >= 2
+    assert [str(p) for p in svc.get("ports", [])] == ["${APP_PORT}:3001"]
+    assert svc["x-runtipi"]["internal_port"] == 3001
+    labels = svc.get("labels", {})
+    assert labels.get("traefik.http.services.{{RUNTIPI_APP_ID}}.loadbalancer.server.scheme") == "https"
+    assert labels.get("traefik.http.services.{{RUNTIPI_APP_ID}}.loadbalancer.serverstransport") == "insecuretransport@file"
+    assert "seccomp:unconfined" in svc.get("security_opt", [])
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["TZ"]["default"] == "America/Sao_Paulo"
+    assert fields["LC_ALL"]["default"] == "pt_BR.UTF-8"
+    assert fields["GTK_THEME"]["default"] == "Adwaita:dark"
+    assert fields["BRAVE_CLI"]["default"] == "--force-dark-mode"
+
+    env_list = [str(e) for e in svc.get("environment", [])]
+    for expected in (
+        "TZ=${TZ:-America/Sao_Paulo}",
+        "LC_ALL=${LC_ALL:-pt_BR.UTF-8}",
+        "GTK_THEME=${GTK_THEME:-Adwaita:dark}",
+        "BRAVE_CLI=${BRAVE_CLI:---force-dark-mode}",
+    ):
+        assert expected in env_list, f"[REG-048] Missing compose env {expected}"
+
+    pkg_dir = repo_root / "packages" / "brave"
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert "tzdata" in df_text and "locales" in df_text
+    assert "localedef -i pt_BR -c -f UTF-8 pt_BR.UTF-8" in df_text
+
+    main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
+    assert "https://127.0.0.1:" in main_go
+    assert 'setDefault("LANGUAGE"' in main_go
+
+    wrapper = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
+    assert "unshare --user --pid --net --fork --map-root-user true" in wrapper
+    assert "$SANDBOX_FLAG" in wrapper
 
 
 

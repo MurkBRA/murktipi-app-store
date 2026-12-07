@@ -113,18 +113,37 @@ jobs:
           docker run -d \
             --name brave-smoke \
             --shm-size=1g \
+            --security-opt seccomp=unconfined \
+            -e TZ=America/Sao_Paulo \
+            -e LC_ALL=pt_BR.UTF-8 \
+            -e GTK_THEME=Adwaita:dark \
+            -e BRAVE_CLI=--force-dark-mode \
             -p 127.0.0.1:13003:3000 \
+            -p 127.0.0.1:13004:3001 \
             -v "${TMP_CFG}:/config" \
             brave:ci-test
 
           for _ in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:13003/ >/dev/null 2>&1; then
+            if curl -kfsS https://127.0.0.1:13004/ >/dev/null 2>&1; then
               break
             fi
             sleep 0.5
           done
           curl -fsS -I http://127.0.0.1:13003/ | grep -iq "200"
+          curl -kfsS -I https://127.0.0.1:13004/ | grep -iq "200"
+          test -s "${TMP_CFG}/ssl/cert.pem"
+          test -s "${TMP_CFG}/ssl/cert.key"
           docker exec brave-smoke /usr/local/bin/brave-supervisor -healthcheck
+
+          TZ_OFFSET=$(docker exec brave-smoke date +%z)
+          echo "Container TZ offset: ${TZ_OFFSET}"
+          test "$TZ_OFFSET" = "-0300"
+          docker exec brave-smoke locale -a | grep -iq "pt_br"
+          if docker exec -u 65532:65532 brave-smoke unshare --user --pid --net --fork --map-root-user true 2>/dev/null; then
+            echo "Native Chromium userns sandbox probe: ENABLED (seccomp=unconfined)"
+          else
+            echo "Native Chromium userns sandbox probe: host kernel restricted userns (automatic --no-sandbox fallback active)"
+          fi
 
           CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
           echo "/config bind mount owner: ${CFG_OWNER}"
@@ -132,6 +151,7 @@ jobs:
           PID1_UID=$(docker exec brave-smoke awk '/^Uid:/{print $2}' /proc/1/status)
           echo "PID 1 UID: ${PID1_UID}"
           test "$PID1_UID" = "65532"
+          echo "- HTTPS (:3001) + TLS cert + TZ (${TZ_OFFSET}) + pt_BR.UTF-8 verified" >> "$GITHUB_STEP_SUMMARY"
           echo "- Runtime PID 1 UID: **${PID1_UID}** (non-root verified, /config=${CFG_OWNER})" >> "$GITHUB_STEP_SUMMARY"
 
           STOP_START=$(date +%s)

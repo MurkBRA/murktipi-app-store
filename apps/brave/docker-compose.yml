@@ -7,16 +7,24 @@ services:
     container_name: "${CONTAINER_NAME:-brave}"
     restart: unless-stopped
     shm_size: "${SHM_SIZE:-1gb}"
+    security_opt:
+      - seccomp:unconfined
     ports:
-      - "${APP_PORT}:3000"
+      - "${APP_PORT}:3001"
     volumes:
       - ${APP_DATA_DIR}/data/config:/config
     environment:
-      - TZ=${TZ}
+      - TZ=${TZ:-America/Sao_Paulo}
+      - LC_ALL=${LC_ALL:-pt_BR.UTF-8}
+      - GTK_THEME=${GTK_THEME:-Adwaita:dark}
+      - BRAVE_CLI=${BRAVE_CLI:---force-dark-mode}
       - PIXELFLUX_WAYLAND=${PIXELFLUX_WAYLAND:-true}
       - CUSTOM_USER
       - PASSWORD
       - BRAVE_START_URL
+    labels:
+      traefik.http.services.{{RUNTIPI_APP_ID}}.loadbalancer.server.scheme: https
+      traefik.http.services.{{RUNTIPI_APP_ID}}.loadbalancer.serverstransport: insecuretransport@file
     healthcheck:
       test: ["CMD", "/usr/local/bin/brave-supervisor", "-healthcheck"]
       interval: 30s
@@ -27,7 +35,7 @@ services:
       - tipi_main_network
     x-runtipi:
       is_main: true
-      internal_port: 3000
+      internal_port: 3001
 
 networks:
   tipi_main_network:

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"fmt"
 	"log"
 	"net/http"
@@ -28,7 +29,7 @@ type selkiesConfig struct {
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		os.Exit(runHealthcheck(envOr("CUSTOM_PORT", "3000")))
+		os.Exit(runHealthcheck(envOr("CUSTOM_PORT", "3000"), envOr("CUSTOM_HTTPS_PORT", "3001")))
 	}
 
 	configDir := envOr("HOME", defaultConfigDir)
@@ -275,6 +276,14 @@ func buildSelkiesConfig(configDir string, baseEnv []string, getenv func(string) 
 	setDefault("NO_AT_BRIDGE", "1")
 	setDefault("__GL_SYNC_TO_VBLANK", "0")
 
+	if lcAll := strings.TrimSpace(getenv("LC_ALL")); lcAll != "" {
+		envMap["LC_ALL"] = lcAll
+		setDefault("LANG", lcAll)
+		if langBase := stripUTF8Suffix(lcAll); langBase != "" {
+			setDefault("LANGUAGE", langBase)
+		}
+	}
+
 	if password != "" {
 		envMap["SELKIES_ENABLE_BASIC_AUTH"] = "true"
 		setDefault("SELKIES_BASIC_AUTH_USER", customUser)
@@ -304,26 +313,53 @@ func stripSelkiesPreloads(raw string) string {
 	return strings.Join(kept, ":")
 }
 
-func runHealthcheck(port string) int {
-	if port == "" {
-		port = "3000"
+func stripUTF8Suffix(locale string) string {
+	lower := strings.ToLower(locale)
+	for _, suffix := range []string{".utf-8", ".utf8"} {
+		if strings.HasSuffix(lower, suffix) {
+			return locale[:len(locale)-len(suffix)]
+		}
+	}
+	return locale
+}
+
+func runHealthcheck(httpPort, httpsPort string) int {
+	if httpPort != "" && httpPort != "0" {
+		if !probeEndpoint("http://127.0.0.1:"+httpPort+"/", false) {
+			return 1
+		}
+	}
+	if httpsPort != "" && httpsPort != "0" {
+		if !probeEndpoint("https://127.0.0.1:"+httpsPort+"/", true) {
+			return 1
+		}
+	}
+	return 0
+}
+
+func probeEndpoint(rawURL string, insecureTLS bool) bool {
+	tr := &http.Transport{}
+	if insecureTLS {
+		// Loopback-only probe against Selkies' auto-generated self-signed TLS certificate.
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
 	client := &http.Client{
-		Timeout: 3 * time.Second,
+		Timeout:   3 * time.Second,
+		Transport: tr,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/")
+	resp, err := client.Get(rawURL)
 	if err != nil {
-		return 1
+		return false
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusUnauthorized, http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		return 0
+		return true
 	default:
-		return 1
+		return false
 	}
 }
 

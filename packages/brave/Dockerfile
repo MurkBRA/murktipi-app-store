@@ -85,11 +85,12 @@ ENV HOME=/config \
 COPY --from=selkies-builder /tmp/brave-browser-archive-keyring.gpg /usr/share/keyrings/brave-browser-archive-keyring.gpg
 
 # Install Brave (with all original locales preserved) and strictly required
-# Wayland/X11/audio/clipboard libs in a single RUN layer:
+# Wayland/X11/audio/clipboard/locale/timezone libs in a single RUN layer:
 # - Install ca-certificates first from Debian HTTP so APT trusts Brave's HTTPS repo.
 # - Explicitly specify Trixie t64 providers (libcurl4t64, libgtk-3-0t64, etc.) so
 #   APT resolves brave-browser's virtual OR-dependencies deterministically.
 # - dbus-x11 prevents GTK3/dconf from pulling systemd (~17 MiB + systemd CVEs saved).
+# - locales + tzdata ensure LC_ALL (e.g. pt_BR.UTF-8) and TZ (e.g. America/Sao_Paulo) work cleanly.
 RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -117,8 +118,12 @@ RUN set -eux; \
         libwayland-cursor0 \
         libwayland-egl1 \
         libxkbcommon-x11-0 \
+        locales \
+        tzdata \
         wl-clipboard \
         xclip; \
+    localedef -i en_US -c -f UTF-8 en_US.UTF-8; \
+    localedef -i pt_BR -c -f UTF-8 pt_BR.UTF-8; \
     groupadd --gid 65532 brave; \
     useradd --uid 65532 --gid 65532 --home-dir /config --no-create-home --shell /usr/sbin/nologin brave; \
     mkdir -p /config/.XDG /config/ssl /config/Desktop /config/Downloads /usr/share/selkies/www /etc/xdg/labwc /etc/xdg/openbox /defaults /tmp/.X11-unix; \
@@ -156,7 +161,9 @@ RUN set -eux; \
     ln -sf /opt/selkies/bin/selkies-desktop /usr/bin/selkies-desktop; \
     selkies --version; \
     brave-browser --version; \
-    command -v setpriv xclip wl-copy; \
+    locale -a | grep -iq 'pt_BR'; \
+    test -f /usr/share/zoneinfo/America/Sao_Paulo; \
+    command -v setpriv unshare xclip wl-copy; \
     ! command -v systemctl
 
 EXPOSE 3000 3001

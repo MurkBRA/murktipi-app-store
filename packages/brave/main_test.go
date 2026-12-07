@@ -63,13 +63,22 @@ func TestBuildSelkiesConfigDefaultsAndAuth(t *testing.T) {
 		t.Fatalf("expected Wayland enabled by default: %v", kv)
 	}
 
-	// With PASSWORD + X11 mode
+	// With PASSWORD + X11 mode + locale + theme + CLI flags
 	envMap = map[string]string{
 		"PASSWORD":          "s3cr3t",
 		"CUSTOM_USER":       "alice",
 		"PIXELFLUX_WAYLAND": "false",
+		"LC_ALL":            "pt_BR.UTF-8",
+		"TZ":                "America/Sao_Paulo",
+		"GTK_THEME":         "Adwaita:dark",
+		"BRAVE_CLI":         "--force-dark-mode",
 	}
-	cfgAuth := buildSelkiesConfig("/config", nil, func(k string) string { return envMap[k] })
+	baseEnv := []string{
+		"TZ=America/Sao_Paulo",
+		"GTK_THEME=Adwaita:dark",
+		"BRAVE_CLI=--force-dark-mode",
+	}
+	cfgAuth := buildSelkiesConfig("/config", baseEnv, func(k string) string { return envMap[k] })
 	if !slices.Contains(cfgAuth.Args, "--enable-basic-auth=true") {
 		t.Fatalf("expected --enable-basic-auth=true when PASSWORD is set: %v", cfgAuth.Args)
 	}
@@ -80,6 +89,12 @@ func TestBuildSelkiesConfigDefaultsAndAuth(t *testing.T) {
 	}
 	if kvAuth["SELKIES_BASIC_AUTH_USER"] != "alice" || kvAuth["DISPLAY"] != ":1" {
 		t.Fatalf("unexpected auth/x11 env: user=%q display=%q", kvAuth["SELKIES_BASIC_AUTH_USER"], kvAuth["DISPLAY"])
+	}
+	if kvAuth["LC_ALL"] != "pt_BR.UTF-8" || kvAuth["LANG"] != "pt_BR.UTF-8" || kvAuth["LANGUAGE"] != "pt_BR" {
+		t.Fatalf("unexpected locale env: LC_ALL=%q LANG=%q LANGUAGE=%q", kvAuth["LC_ALL"], kvAuth["LANG"], kvAuth["LANGUAGE"])
+	}
+	if kvAuth["TZ"] != "America/Sao_Paulo" || kvAuth["GTK_THEME"] != "Adwaita:dark" || kvAuth["BRAVE_CLI"] != "--force-dark-mode" {
+		t.Fatalf("unexpected runtime env: TZ=%q GTK_THEME=%q BRAVE_CLI=%q", kvAuth["TZ"], kvAuth["GTK_THEME"], kvAuth["BRAVE_CLI"])
 	}
 }
 
@@ -102,14 +117,19 @@ func TestPrepareConfigDirsSeedsAutostart(t *testing.T) {
 	}
 }
 
-func TestRunHealthcheckAcceptsOKAndUnauthorized(t *testing.T) {
+func TestRunHealthcheckAcceptsHTTPAndHTTPS(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusUnauthorized} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
 		}))
-		port := strings.TrimPrefix(srv.URL, "http://127.0.0.1:")
-		code := runHealthcheck(port)
-		srv.Close()
+		httpsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		httpPort := strings.TrimPrefix(httpSrv.URL, "http://127.0.0.1:")
+		httpsPort := strings.TrimPrefix(httpsSrv.URL, "https://127.0.0.1:")
+		code := runHealthcheck(httpPort, httpsPort)
+		httpSrv.Close()
+		httpsSrv.Close()
 		if code != 0 {
 			t.Fatalf("status %d -> healthcheck code=%d, want 0", status, code)
 		}
