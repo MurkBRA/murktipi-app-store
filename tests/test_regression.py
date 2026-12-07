@@ -1218,10 +1218,14 @@ def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_r
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
     assert "tzdata" in df_text and "locales" in df_text
     assert "localedef -i pt_BR -c -f UTF-8 pt_BR.UTF-8" in df_text
+    assert "XCURSOR_THEME=Adwaita" in df_text
+    assert "Inherits=Adwaita" in df_text
+    assert "/usr/share/icons/Adwaita -mindepth" not in df_text, "[REG-048] Must preserve Adwaita cursor files for Selkies Wayland pointer rendering"
 
     main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
     assert "https://127.0.0.1:" in main_go
     assert 'setDefault("LANGUAGE"' in main_go
+    assert 'setDefault("XCURSOR_THEME", "Adwaita")' in main_go
 
     wrapper = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
     assert "unshare --user --pid --net --fork --map-root-user true" in wrapper

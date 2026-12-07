@@ -96,6 +96,10 @@ jobs:
             ! command -v node &&
             ! command -v vim &&
             ! test -e /opt/brave.com/brave/chrome-management-service &&
+            test -f /usr/share/icons/Adwaita/cursors/default &&
+            test -f /usr/share/icons/Adwaita/cursors/pointer &&
+            test -f /usr/share/icons/Adwaita/cursors/text &&
+            grep -q "Inherits=Adwaita" /usr/share/icons/default/index.theme &&
             LOCALE_COUNT=$(ls /opt/brave.com/brave/locales/*.pak | wc -l) &&
             echo "Brave locales preserved: ${LOCALE_COUNT}" &&
             test "$LOCALE_COUNT" -gt 40

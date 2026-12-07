@@ -257,6 +257,7 @@ func buildSelkiesConfig(configDir string, baseEnv []string, getenv func(string) 
 
 	setDefault("XDG_CONFIG_HOME", filepath.Join(configDir, ".config"))
 	setDefault("XDG_CACHE_HOME", filepath.Join(configDir, ".cache"))
+	setDefault("XCURSOR_THEME", "Adwaita")
 	setDefault("SELKIES_WM", "true")
 	setDefault("SELKIES_APP_RESTART", "true")
 	setDefault("SELKIES_AUDIO_ENABLED", "true")

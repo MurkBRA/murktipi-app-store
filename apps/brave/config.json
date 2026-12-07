@@ -9,7 +9,7 @@
   "description": "Slim, privacy-focused Brave Browser container streamed over HTTPS via Selkies 2.3.0 (WebCodecs/WebAssembly HTML5 frontend) with real-time Opus audio, browser file upload/download, clipboard sync, all official Brave languages preserved, persistent /config profile, optional HTTP Basic Auth, native Chromium sandbox support, and automatic non-root UID 65532 execution.",
   "short_desc": "Slim Brave Browser with Selkies HTTPS streaming, audio, and file transfer",
   "author": "Brave Software",
-  "tipi_version": 2,
+  "tipi_version": 3,
   "version": "1.100.62",
   "source": "https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/brave",
   "website": "https://brave.com",

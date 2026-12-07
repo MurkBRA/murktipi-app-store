@@ -11,7 +11,7 @@ def test_brave_config_fields_and_secrets(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "1.100.62"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 2
+    assert config["tipi_version"] >= 3
     assert set(config["categories"]) == {"utilities", "network"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
 
@@ -74,6 +74,9 @@ def test_brave_compose_dockerfile_and_workflow(repo_root, get_app_config, get_ap
     assert "locales" in df_text
     assert "tzdata" in df_text
     assert "pt_BR.UTF-8" in df_text
+    assert "XCURSOR_THEME=Adwaita" in df_text
+    assert "Inherits=Adwaita" in df_text
+    assert "/usr/share/icons/Adwaita -mindepth" not in df_text
     assert "SELKIES_AUDIO_ENABLED=true" in df_text
     assert "SELKIES_FILE_TRANSFERS=upload,download" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text

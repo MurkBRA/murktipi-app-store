@@ -72,6 +72,7 @@ ARG BRAVE_VERSION=1.100.62
 ENV HOME=/config \
     TITLE=Brave \
     PIXELFLUX_WAYLAND=true \
+    XCURSOR_THEME=Adwaita \
     CUSTOM_PORT=3000 \
     CUSTOM_HTTPS_PORT=3001 \
     SELKIES_WM=true \
@@ -131,7 +132,8 @@ RUN set -eux; \
     chmod 1777 /tmp/.X11-unix; \
     chown -R 65532:65532 /config; \
     rm -f /opt/brave.com/brave/chrome-management-service; \
-    if [ -d /usr/share/icons/Adwaita ]; then find /usr/share/icons/Adwaita -mindepth 1 ! -name 'index.theme' -delete; fi; \
+    mkdir -p /usr/share/icons/default; \
+    printf '[Icon Theme]\nInherits=Adwaita\n' > /usr/share/icons/default/index.theme; \
     rm -rf \
         /usr/share/gtk-3.0/emoji \
         /usr/share/mime/packages \
@@ -163,6 +165,10 @@ RUN set -eux; \
     brave-browser --version; \
     locale -a | grep -iq 'pt_BR'; \
     test -f /usr/share/zoneinfo/America/Sao_Paulo; \
+    test -f /usr/share/icons/Adwaita/cursors/default; \
+    test -f /usr/share/icons/Adwaita/cursors/pointer; \
+    test -f /usr/share/icons/Adwaita/cursors/text; \
+    test -f /usr/share/icons/default/index.theme; \
     command -v setpriv unshare xclip wl-copy; \
     ! command -v systemctl
 

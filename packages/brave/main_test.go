@@ -59,8 +59,8 @@ func TestBuildSelkiesConfigDefaultsAndAuth(t *testing.T) {
 	if kv["SELKIES_AUDIO_ENABLED"] != "true" || kv["SELKIES_FILE_TRANSFERS"] != "upload,download" {
 		t.Fatalf("audio/file transfer defaults missing: audio=%q files=%q", kv["SELKIES_AUDIO_ENABLED"], kv["SELKIES_FILE_TRANSFERS"])
 	}
-	if kv["PIXELFLUX_WAYLAND"] != "true" || kv["WAYLAND_DISPLAY"] != "wayland-0" {
-		t.Fatalf("expected Wayland enabled by default: %v", kv)
+	if kv["PIXELFLUX_WAYLAND"] != "true" || kv["WAYLAND_DISPLAY"] != "wayland-0" || kv["XCURSOR_THEME"] != "Adwaita" {
+		t.Fatalf("expected Wayland and Adwaita cursor theme defaults: %v", kv)
 	}
 
 	// With PASSWORD + X11 mode + locale + theme + CLI flags
