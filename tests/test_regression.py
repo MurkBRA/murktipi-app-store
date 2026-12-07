@@ -53,6 +53,7 @@ Tracker:
 - REG-046: Pic Smaller must build pure static Next.js export into a zero-QEMU Go FROM scratch image as non-root USER 65532:65532 with explicit WASM/JS MIME types, built-in -healthcheck, Trivy scan, SBOM/provenance, and Dependabot
 - REG-047: Brave slim Selkies image must avoid LSIO baseimage-selkies bloat, pin digest-locked multi-stage stages + SHA256-verified Selkies 2.3.0 with audio & file transfer, preserve all Brave locales, drop root to 65532 via Go supervisor, scan with Trivy, and track digests in Dependabot
 - REG-048: Brave must expose Selkies HTTPS port 3001 (config.json https=true + Traefik insecuretransport@file) for WebCodecs Secure Context, configure TZ/LC_ALL/GTK_THEME/BRAVE_CLI defaults with tzdata/locales support, and enable seccomp:unconfined with automatic Chromium userns sandbox detection
+- REG-049: Camoufox must map MAIN_WORLD_EVAL and its CAMOUFOX_MAIN_WORLD_EVAL alias to launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi, and report mainWorldEval in /health
 """
 
 import re
@@ -759,6 +760,7 @@ def test_reg_034_camoufox_pinned_ghcr_workflow_masked_secrets_and_port_9223(repo
         "BLOCK_IMAGES",
         "BLOCK_WEBRTC",
         "DISABLE_COOP",
+        "MAIN_WORLD_EVAL",
         "SHM_SIZE",
     }
     assert set(fields.keys()) == expected_vars
@@ -788,6 +790,7 @@ def test_reg_034_camoufox_pinned_ghcr_workflow_masked_secrets_and_port_9223(repo
         "BLOCK_IMAGES",
         "BLOCK_WEBRTC",
         "DISABLE_COOP",
+        "MAIN_WORLD_EVAL",
     ):
         assert var in env
     df_text = (repo_root / "packages" / "camoufox" / "Dockerfile").read_text(encoding="utf-8")
@@ -1230,6 +1233,48 @@ def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_r
     wrapper = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
     assert "unshare --user --pid --net --fork --map-root-user true" in wrapper
     assert "$SANDBOX_FLAG" in wrapper
+
+
+def test_reg_049_camoufox_main_world_eval_and_alias(repo_root, get_app_config, get_app_compose):
+    """[REG-049] Camoufox must map both MAIN_WORLD_EVAL and CAMOUFOX_MAIN_WORLD_EVAL to
+    launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi,
+    and surface mainWorldEval in proxy /health."""
+    import importlib.util
+
+    cfg = get_app_config("camoufox")
+    compose = get_app_compose("camoufox")
+    assert cfg.get("tipi_version", 0) >= 11
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert "MAIN_WORLD_EVAL" in fields
+    assert fields["MAIN_WORLD_EVAL"].get("required") is False
+    assert "default" not in fields["MAIN_WORLD_EVAL"]
+
+    env = [str(e) for e in compose["services"]["camoufox"].get("environment", [])]
+    assert "MAIN_WORLD_EVAL" in env
+    assert not any(e.startswith("MAIN_WORLD_EVAL=") for e in env)
+
+    pkg_dir = repo_root / "packages" / "camoufox"
+    spec = importlib.util.spec_from_file_location("camoufox_config_builder_reg049", pkg_dir / "config_builder.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert "main_world_eval" not in mod.build_camoufox_kwargs({})
+    assert mod.build_camoufox_kwargs({"MAIN_WORLD_EVAL": "true"})["main_world_eval"] is True
+    assert mod.build_camoufox_kwargs({"CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"] is True
+    assert (
+        mod.build_camoufox_kwargs({"MAIN_WORLD_EVAL": "", "CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"]
+        is True
+    )
+    assert (
+        mod.build_camoufox_kwargs({"MAIN_WORLD_EVAL": "false", "CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"]
+        is False
+    )
+
+    proxy_text = (pkg_dir / "proxy.mjs").read_text(encoding="utf-8")
+    assert "CAMOUFOX_MAIN_WORLD_EVAL" in proxy_text
+    assert "mainWorldEval" in proxy_text
 
 
 

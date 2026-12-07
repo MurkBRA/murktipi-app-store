@@ -95,6 +95,13 @@ def build_camoufox_kwargs(env: Mapping[str, str] | None = None) -> Dict[str, Any
         if parsed is not None:
             kwargs[kw_key] = parsed
 
+    main_world_eval = parse_bool_env(source.get("MAIN_WORLD_EVAL"))
+    main_world_eval_alias = parse_bool_env(source.get("CAMOUFOX_MAIN_WORLD_EVAL"))
+    if main_world_eval is None:
+        main_world_eval = main_world_eval_alias
+    if main_world_eval is not None:
+        kwargs["main_world_eval"] = main_world_eval
+
     proxy_server = (source.get("PROXY_SERVER") or "").strip()
     if proxy_server:
         proxy: Dict[str, str] = {"server": proxy_server}

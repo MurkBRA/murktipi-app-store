@@ -245,6 +245,11 @@ def _set_bootstrap_download(active: bool) -> None:
 
 def _launch_camoufox_once() -> tuple[subprocess.Popen, Any]:
     kwargs = build_camoufox_kwargs()
+    if kwargs.get("main_world_eval"):
+        print(
+            "[camoufox-supervisor] Main world evaluation enabled (main_world_eval=True; prefix scripts with 'mw:')",
+            flush=True,
+        )
     virtual_display, resolved_headless = start_virtual_display(kwargs.get("headless"), False, kwargs)
     kwargs["headless"] = resolved_headless
     try:

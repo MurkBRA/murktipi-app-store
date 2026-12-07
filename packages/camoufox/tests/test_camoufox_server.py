@@ -82,6 +82,7 @@ def test_optional_flags_and_proxy_mapping():
         "BLOCK_IMAGES": "true",
         "BLOCK_WEBRTC": "false",
         "DISABLE_COOP": "true",
+        "MAIN_WORLD_EVAL": "true",
         "PROXY_SERVER": "http://proxy:8080",
         "PROXY_USERNAME": "alice",
         "PROXY_PASSWORD": "secret",
@@ -93,11 +94,30 @@ def test_optional_flags_and_proxy_mapping():
     assert kwargs["block_images"] is True
     assert kwargs["block_webrtc"] is False
     assert kwargs["disable_coop"] is True
+    assert kwargs["main_world_eval"] is True
     assert kwargs["proxy"] == {
         "server": "http://proxy:8080",
         "username": "alice",
         "password": "secret",
     }
+
+
+def test_main_world_eval_primary_and_alias_precedence():
+    assert "main_world_eval" not in build_camoufox_kwargs({})
+    assert build_camoufox_kwargs({"CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"] is True
+    assert build_camoufox_kwargs({"CAMOUFOX_MAIN_WORLD_EVAL": "false"})["main_world_eval"] is False
+    assert (
+        build_camoufox_kwargs({"MAIN_WORLD_EVAL": "", "CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"]
+        is True
+    )
+    assert (
+        build_camoufox_kwargs({"MAIN_WORLD_EVAL": "false", "CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"]
+        is False
+    )
+    assert (
+        build_camoufox_kwargs({"MAIN_WORLD_EVAL": "true", "CAMOUFOX_MAIN_WORLD_EVAL": "false"})["main_world_eval"]
+        is True
+    )
 
 
 def test_invalid_inputs_raise_value_error():
@@ -107,6 +127,10 @@ def test_invalid_inputs_raise_value_error():
         parse_headless_env("desktop")
     with pytest.raises(ValueError):
         build_camoufox_kwargs({"OS_TARGET": "freebsd"})
+    with pytest.raises(ValueError):
+        build_camoufox_kwargs({"MAIN_WORLD_EVAL": "maybe"})
+    with pytest.raises(ValueError):
+        build_camoufox_kwargs({"CAMOUFOX_MAIN_WORLD_EVAL": "maybe"})
     with pytest.raises(ValueError):
         resolve_uid_gid({"PUID": "-1"})
 
@@ -244,3 +268,35 @@ def test_maybe_drop_privileges_skips_when_explicitly_zero(monkeypatch):
 
     server._maybe_drop_privileges()
     assert exec_calls == []
+
+
+def test_launch_camoufox_once_forwards_main_world_eval(monkeypatch):
+    server = _import_server_with_stubs(monkeypatch)
+    captured_launch_kwargs = {}
+
+    def fake_launch_options(**kw):
+        captured_launch_kwargs.update(kw)
+        return kw
+
+    class FakeStdin:
+        def __init__(self):
+            self.written = []
+
+        def write(self, data):
+            self.written.append(data)
+
+        def flush(self):
+            pass
+
+    class FakePopen:
+        def __init__(self, *_args, **_kwargs):
+            self.stdin = FakeStdin()
+
+    monkeypatch.delenv("MAIN_WORLD_EVAL", raising=False)
+    monkeypatch.setenv("CAMOUFOX_MAIN_WORLD_EVAL", "true")
+    monkeypatch.setattr(server, "launch_options", fake_launch_options)
+    monkeypatch.setattr(server.subprocess, "Popen", FakePopen)
+
+    proc, _vdisp = server._launch_camoufox_once()
+    assert captured_launch_kwargs["main_world_eval"] is True
+    assert len(proc.stdin.written) == 1

@@ -21,7 +21,7 @@ def test_camoufox_config_fields_and_secrets(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "0.5.9"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 9
+    assert config["tipi_version"] >= 11
     assert set(config["categories"]) == {"development", "automation", "utilities"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
 
@@ -51,6 +51,7 @@ def test_camoufox_config_fields_and_secrets(get_app_config):
         "BLOCK_IMAGES",
         "BLOCK_WEBRTC",
         "DISABLE_COOP",
+        "MAIN_WORLD_EVAL",
         "SHM_SIZE",
     }
     assert set(fields_by_var.keys()) == expected_vars
@@ -104,6 +105,7 @@ def test_camoufox_compose_structure_and_passthrough(get_app_config, get_app_comp
         "BLOCK_IMAGES",
         "BLOCK_WEBRTC",
         "DISABLE_COOP",
+        "MAIN_WORLD_EVAL",
     ):
         assert var in env
         assert not any(str(e).startswith(f"{var}=") for e in env)
@@ -179,6 +181,11 @@ def test_camoufox_package_dockerfile_workflow_and_builder(repo_root, get_app_con
             "geoip": True,
             "os": "linux",
         }
+        assert config_builder.build_camoufox_kwargs({"MAIN_WORLD_EVAL": "true"})["main_world_eval"] is True
+        assert (
+            config_builder.build_camoufox_kwargs({"CAMOUFOX_MAIN_WORLD_EVAL": "true"})["main_world_eval"]
+            is True
+        )
     finally:
         if str(pkg_dir) in sys.path:
             sys.path.remove(str(pkg_dir))
@@ -247,6 +254,7 @@ def test_camoufox_proxy_http_json_and_ws_token_forwarding(repo_root):
             "WS_TOKEN": "test-secret",
             "HEADLESS": "virtual",
             "GEOIP": "false",
+            "CAMOUFOX_MAIN_WORLD_EVAL": "true",
         }
     )
     proc = subprocess.Popen([node_bin, str(pkg_dir / "proxy.mjs")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -264,6 +272,7 @@ def test_camoufox_proxy_http_json_and_ws_token_forwarding(repo_root):
         resp = conn.getresponse()
         health = json.loads(resp.read().decode())
         assert resp.status == 200 and health["ready"] is True and health["engine"] == "camoufox"
+        assert health["mainWorldEval"] is True
         assert "viewerEnabled" not in health
         conn.close()
 
@@ -285,6 +294,7 @@ def test_camoufox_proxy_http_json_and_ws_token_forwarding(repo_root):
         html = resp.read().decode()
         assert resp.status == 200
         assert "Camoufox Playwright Server" in html
+        assert "enabled (mw:)" in html
         assert "Selkies" not in html
         conn.close()
 

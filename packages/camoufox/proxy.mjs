@@ -13,8 +13,20 @@ const BOOTSTRAP_STATUS_FILE = (process.env.BOOTSTRAP_STATUS_FILE || "").trim();
 const TLS_CERT_PATH = (process.env.TLS_CERT_PATH || "").trim();
 const TLS_KEY_PATH = (process.env.TLS_KEY_PATH || "").trim();
 const WS_TOKEN = (process.env.WS_TOKEN || "").trim();
+function parseBoolFlag(raw) {
+  const normalized = String(raw || "").trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+}
+
+function resolveMainWorldEval(env) {
+  const primary = String(env.MAIN_WORLD_EVAL || "").trim();
+  if (primary) return parseBoolFlag(primary);
+  return parseBoolFlag(env.CAMOUFOX_MAIN_WORLD_EVAL);
+}
+
 const HEADLESS_MODE = (process.env.HEADLESS || "virtual").trim();
 const GEOIP_MODE = (process.env.GEOIP || "false").trim();
+const MAIN_WORLD_EVAL = resolveMainWorldEval(process.env);
 const CAMOUFOX_VERSION = (process.env.CAMOUFOX_LIB_VERSION || "0.5.9").trim();
 const STARTED_AT = Date.now();
 
@@ -183,6 +195,7 @@ function renderStatusHtml(req, ready, bootstrap) {
         <div class="stat"><div class="label">Camoufox</div><div class="val">v${escapeHtml(CAMOUFOX_VERSION)}</div></div>
         <div class="stat"><div class="label">Headless Mode</div><div class="val">${escapeHtml(HEADLESS_MODE)}</div></div>
         <div class="stat"><div class="label">GeoIP</div><div class="val">${escapeHtml(GEOIP_MODE || "false")}</div></div>
+        <div class="stat"><div class="label">Main World Eval</div><div class="val">${MAIN_WORLD_EVAL ? "enabled (mw:)" : "disabled"}</div></div>
         <div class="stat"><div class="label">Active WS Clients</div><div class="val">${activeConnections}</div></div>
         <div class="stat"><div class="label">Authentication</div><div class="val">${escapeHtml(authLabel)}</div></div>
         <div class="stat"><div class="label">Uptime</div><div class="val">${uptimeSec}s</div></div>
@@ -236,6 +249,7 @@ const handleHttpRequest = async (req, res) => {
       version: CAMOUFOX_VERSION,
       headless: HEADLESS_MODE,
       geoip: GEOIP_MODE,
+      mainWorldEval: MAIN_WORLD_EVAL,
       activeConnections,
     });
     return;
