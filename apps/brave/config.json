@@ -1,0 +1,74 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "brave",
+  "name": "Brave",
+  "port": 3003,
+  "available": true,
+  "categories": ["utilities", "network"],
+  "description": "Slim, privacy-focused Brave Browser container streamed via Selkies 2.3.0 (WebCodecs/WebAssembly HTML5 frontend) with real-time Opus audio, browser file upload/download, clipboard sync, all official Brave languages preserved, persistent /config profile, optional HTTP Basic Auth, and automatic non-root UID 65532 execution.",
+  "short_desc": "Slim Brave Browser with Selkies WebCodecs streaming, audio, and file transfer",
+  "author": "Brave Software",
+  "tipi_version": 1,
+  "version": "1.100.62",
+  "source": "https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/brave",
+  "website": "https://brave.com",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: brave (if left blank, falls back to brave).",
+      "placeholder": "brave",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "brave",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "CUSTOM_USER",
+      "hint": "Username for HTTP Basic Authentication (used only when PASSWORD is set). Leave blank to use brave.",
+      "placeholder": "brave",
+      "env_variable": "CUSTOM_USER",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "PASSWORD",
+      "hint": "Optional password to protect the Selkies web interface with HTTP Basic Authentication. Leave blank to allow unauthenticated local access.",
+      "env_variable": "PASSWORD",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "BRAVE_START_URL",
+      "hint": "Optional URL opened automatically when Brave launches. Leave blank to open the default New Tab page.",
+      "placeholder": "https://search.brave.com",
+      "env_variable": "BRAVE_START_URL",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "PIXELFLUX_WAYLAND",
+      "hint": "Display backend for Selkies and Brave. Wayland is the modern default; switch to X11 if you need legacy X11 compatibility.",
+      "env_variable": "PIXELFLUX_WAYLAND",
+      "default": "true",
+      "required": true,
+      "options": [
+        { "label": "Wayland (Default)", "value": "true" },
+        { "label": "X11 (Xvfb)", "value": "false" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "shm_size",
+      "hint": "Shared memory (/dev/shm) size for Brave tabs and rendering. Leave blank to use the default (1gb).",
+      "placeholder": "1gb",
+      "env_variable": "SHM_SIZE",
+      "required": false
+    }
+  ]
+}

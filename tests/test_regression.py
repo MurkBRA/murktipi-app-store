@@ -51,6 +51,7 @@ Tracker:
 - REG-044: Camoufox Docker build must follow multi-stage slim best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 without systemd, ELF strip, non-root 65532 drop, fast SIGTERM shutdown, Trivy scan, Dependabot)
 - REG-045: Email OAuth2 Proxy UI Docker build must follow best practices (.dockerignore, digest-pinned Go builder, BuildKit cache, STOPSIGNAL SIGTERM, smoke test, Trivy scan, SBOM/provenance, Dependabot)
 - REG-046: Pic Smaller must build pure static Next.js export into a zero-QEMU Go FROM scratch image as non-root USER 65532:65532 with explicit WASM/JS MIME types, built-in -healthcheck, Trivy scan, SBOM/provenance, and Dependabot
+- REG-047: Brave slim Selkies image must avoid LSIO baseimage-selkies bloat, pin digest-locked multi-stage stages + SHA256-verified Selkies 2.3.0 with audio & file transfer, preserve all Brave locales, drop root to 65532 via Go supervisor, scan with Trivy, and track digests in Dependabot
 """
 
 import re
@@ -915,8 +916,8 @@ def test_reg_037_inter_container_communication_uses_container_name_and_port(app_
 
 def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app_compose):
     """[REG-038] Prioritize existing official upstream images; custom packages/ or ghcr.io/murkbra
-    builds are restricted to apps with no official upstream image."""
-    custom_image_exceptions = {"camoufox", "email-oauth2-proxy-ui", "pic-smaller"}
+    builds are restricted to apps with no official upstream image or explicit slim custom builds."""
+    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "pic-smaller"}
 
     for app_id in app_ids:
         compose = get_app_compose(app_id)
@@ -1134,6 +1135,51 @@ def test_reg_046_pic_smaller_scratch_static_export_nonroot_no_qemu_and_trivy(rep
     dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
     assert "/packages/pic-smaller" in docker_dirs
+
+
+def test_reg_047_brave_slim_selkies_multistage_nonroot_audio_files_and_trivy(repo_root, get_app_config, get_app_compose):
+    """[REG-047] Brave must run on a slim digest-pinned Debian Trixie multi-stage build with
+    SHA256-verified Selkies 2.3.0 (WebCodecs/WASM, audio, file transfer), zero LSIO baseimage-selkies
+    or systemd bloat, all Brave locales preserved, Go supervisor dropping root to 65532, Trivy, and Dependabot."""
+    import yaml
+
+    cfg = get_app_config("brave")
+    svc = get_app_compose("brave")["services"]["brave"]
+    assert svc["image"] == f"ghcr.io/murkbra/brave:{cfg['version']}"
+    assert cfg["port"] == 3003
+    assert svc["x-runtipi"]["internal_port"] == 3000
+
+    pkg_dir = repo_root / "packages" / "brave"
+    di_lines = [l.strip() for l in (pkg_dir / ".dockerignore").read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
+    assert di_lines[0] == "*"
+
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert "baseimage-selkies" not in df_text
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS supervisor-builder", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM debian:trixie-slim@sha256:[0-9a-f]{64} AS selkies-builder", df_text)
+    assert re.search(r"FROM debian:trixie-slim@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert "sha256sum -c -" in df_text
+    assert "dbus-x11" in df_text
+    assert "libpulse0" in df_text
+    assert "SELKIES_AUDIO_ENABLED=true" in df_text
+    assert "SELKIES_FILE_TRANSFERS=upload,download" in df_text
+    assert "/opt/brave.com/brave/locales" not in df_text, "[REG-047] Must preserve all original Brave locale packs"
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert 'CMD ["/usr/local/bin/brave-supervisor", "-healthcheck"]' in df_text
+
+    wf_path = repo_root / ".github" / "workflows" / "docker-brave.yml"
+    wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "schedule" in wf_data.get(True, wf_data.get("on", {}))
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert 'test "$PID1_UID" = "65532"' in wf_text
+    assert 'test "$EXIT_CODE" = "0"' in wf_text
+    assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text
+
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/brave" in docker_dirs
+
 
 
 

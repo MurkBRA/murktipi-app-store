@@ -58,3 +58,8 @@ jobs:
         working-directory: packages/pic-smaller
         run: |
           go test -v ./...
+
+      - name: Run Go Unit Tests (brave)
+        working-directory: packages/brave
+        run: |
+          go test -v ./...

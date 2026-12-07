@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+BIN="/usr/bin/brave-browser"
+PROFILE_DIR="${HOME:-/config}/.config/BraveSoftware/Brave-Browser"
+mkdir -p "$PROFILE_DIR"
+
+# Clear stale profile singleton locks if no Brave browser process is active.
+if ! pgrep -x brave >/dev/null 2>&1; then
+  rm -f "$PROFILE_DIR"/SingletonLock "$PROFILE_DIR"/SingletonSocket "$PROFILE_DIR"/SingletonCookie
+fi
+
+WAYLAND_FLAG=""
+case "$(printf '%s' "${PIXELFLUX_WAYLAND:-true}" | tr '[:upper:]' '[:lower:]')" in
+  true|1|yes|on)
+    WAYLAND_FLAG="--ozone-platform=wayland"
+    ;;
+esac
+
+# shellcheck disable=SC2086
+exec "$BIN" \
+  --no-first-run \
+  --no-sandbox \
+  --password-store=basic \
+  --simulate-outdated-no-au='Tue, 31 Dec 2099 23:59:59 GMT' \
+  --start-maximized \
+  --user-data-dir="$PROFILE_DIR" \
+  $WAYLAND_FLAG \
+  ${BRAVE_CLI:-} \
+  ${BRAVE_START_URL:-} \
+  "$@"

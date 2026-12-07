@@ -1,0 +1,11 @@
+# Deny-by-default build context for slim Brave + Selkies image.
+*
+!Dockerfile
+!go.mod
+!main.go
+!priv_linux.go
+!priv_other.go
+!icon.png
+!root/
+!root/**
+**/*_test.go
