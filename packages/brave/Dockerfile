@@ -82,22 +82,36 @@ ENV HOME=/config \
     SELKIES_ENABLE_BASIC_AUTH=false \
     SELKIES_APP_RESTART=true
 
-# Seed CA trust store from builder so APT can reach Brave's HTTPS repository in one RUN.
-COPY --from=selkies-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=selkies-builder /tmp/brave-browser-archive-keyring.gpg /usr/share/keyrings/brave-browser-archive-keyring.gpg
 
 # Install Brave (with all original locales preserved) and strictly required
-# Wayland/X11/audio/clipboard libs. dbus-x11 prevents GTK3/dconf from pulling systemd.
+# Wayland/X11/audio/clipboard libs in a single RUN layer:
+# - Install ca-certificates first from Debian HTTP so APT trusts Brave's HTTPS repo.
+# - Explicitly specify Trixie t64 providers (libcurl4t64, libgtk-3-0t64, etc.) so
+#   APT resolves brave-browser's virtual OR-dependencies deterministically.
+# - dbus-x11 prevents GTK3/dconf from pulling systemd (~17 MiB + systemd CVEs saved).
 RUN set -eux; \
-    echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates; \
+    ARCH="$(dpkg --print-architecture)"; \
+    echo "deb [arch=${ARCH} signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" \
         > /etc/apt/sources.list.d/brave-browser-release.list; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         brave-browser="${BRAVE_VERSION}" \
         dbus-x11 \
+        libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatspi2.0-0t64 \
+        libcups2t64 \
+        libcurl4t64 \
         libegl1 \
         libgl1 \
         libgles2 \
+        libglib2.0-0t64 \
+        libgtk-3-0t64 \
         libpulse0 \
         libwayland-client0 \
         libwayland-cursor0 \
