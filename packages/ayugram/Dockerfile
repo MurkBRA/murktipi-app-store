@@ -1,40 +1,57 @@
 # syntax=docker/dockerfile:1
-# AyuGram Desktop 7.2.9 no navegador, via LinuxServer Webtop (Arch + XFCE)
-#
-# Como funciona:
-# - Base: lscr.io/linuxserver/webtop:arch-xfce -> desktop Linux completo no navegador
-#   (abre em http://<host>:3000, com usuario/senha definidos no compose).
-# - AyuGram: binario pre-compilado 7.2.9 do repositorio CachyOS, o mesmo que o
-#   pacote AUR `ayugram-desktop-bin` usa como fonte. Nao ha binario Linux
-#   oficial do AyuGram nas releases do GitHub, por isso usamos esse prebuilt.
-# - O pacman instala o pacote e resolve todas as dependencias (Qt6, ffmpeg...).
-#
-# Otimizacoes aplicadas (Guia de Otimizacao de Imagens Docker, murktipi-app-store):
-# - Base fixada por digest (2.3), versao do app travada em ARG + download com
-#   SHA256 verificado (2.3).
-# - Tudo num unico RUN: instala, baixa, verifica, instala e limpa (1, 2.6, 2.7).
-#   O curl e removido no mesmo RUN se nao ja estava na base, entao nao fica
-#   no runtime (2.8). Cache do pacman limpo no mesmo RUN.
-# - Labels OCI (2.12) e .dockerignore deny-by-default (2.4).
-# - Cursor/Adwaita e fontes NAO removidos (2.7): streaming de desktop precisa
-#   do cursor, e fontes mudam o fingerprint do navegador.
-# Nao aplicado de proposito (ver README): multi-stage, scratch/distroless,
-# read_only/cap_drop ALL, tini e healthcheck por flag do binario.
-#
-# ATENCAO:
-# - O binario usa instrucoes x86-64-v3 (AVX2). Confira no host antes:
-#     grep -m1 -o avx2 /proc/cpuinfo
-#   Se nao mostrar `avx2`, o AyuGram nao vai abrir. Nesse caso o caminho e
-#   compilar do codigo-fonte (guia oficial: docs/building-linux.md).
-# - Binario de terceiro (CachyOS, via AUR), nao mantido oficialmente pelo
-#   AyuGram. Voce vai logar sua conta do Telegram nele: confie por sua conta.
-# - A imagem final continua grande (~2 GB): a base Webtop + Qt6 domina o
-#   tamanho. As otimizacoes aqui economizam MBs, nao o grosso.
-# - Nao exponha a porta 3000 para a internet sem senha forte.
 
-FROM lscr.io/linuxserver/webtop:arch-xfce@sha256:743a8b08b98a5ab7731015dc88e7b23c4d6190573dae76004ffc35b40aad238f
+# =============================================================================
+# Stage 1: Native Go cross-compilation of minimal supervisor/healthcheck binary
+# =============================================================================
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS supervisor-builder
 
-LABEL org.opencontainers.image.title="AyuGram no navegador (Webtop)"
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+
+COPY go.mod ./
+COPY main.go priv_linux.go priv_other.go ./
+
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/ayugram-supervisor .
+
+# =============================================================================
+# Stage 2: Fetch & SHA256-verify self-contained Selkies 2.3.0 bundle
+# =============================================================================
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS selkies-builder
+
+ARG SELKIES_VERSION=2.3.0
+ARG SELKIES_SHA256_AMD64=ff9a276e0396d4630eb2d54311bfda35bba62ca0bdb717cba520e755d1a42530
+
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        binutils \
+        ca-certificates \
+        curl
+
+RUN set -eux; \
+    curl -fsSL -o /tmp/selkies.tar.gz \
+        "https://github.com/selkies-project/selkies/releases/download/${SELKIES_VERSION}/selkies-${SELKIES_VERSION}-x86_64-linux-gnu.tar.gz"; \
+    echo "${SELKIES_SHA256_AMD64}  /tmp/selkies.tar.gz" | sha256sum -c -; \
+    mkdir -p /opt/selkies; \
+    tar -xzf /tmp/selkies.tar.gz -C /opt/selkies --strip-components=1; \
+    rm -f /tmp/selkies.tar.gz /opt/selkies/lib/selkies/preload/*_32.so; \
+    find /opt/selkies/libexec /opt/selkies/lib -type f -exec strip --strip-unneeded {} + 2>/dev/null || true; \
+    chmod -R a+rX /opt/selkies
+
+# =============================================================================
+# Stage 3: Minimal Arch Linux Runtime + Selkies 2.3.0 + AyuGram Desktop
+# Eliminates LSIO webtop/XFCE/firmware-nonfree/Breeze/s6-overlay/dind bloat.
+# =============================================================================
+FROM archlinux:latest AS runtime
+
+LABEL org.opencontainers.image.title="AyuGram no navegador (Slim Selkies)"
 LABEL org.opencontainers.image.source="https://github.com/AyuGram/AyuGramDesktop"
 LABEL org.opencontainers.image.version="7.2.9"
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
@@ -43,14 +60,78 @@ ARG AYAGRAM_VERSION=7.2.9
 ARG AYAGRAM_PKG_URL=https://cdn77.cachyos.org/repo/x86_64/cachyos/ayugram-desktop-${AYAGRAM_VERSION}-4-x86_64.pkg.tar.zst
 ARG AYAGRAM_PKG_SHA256=d411231c15ecf2b78dadf839a0f1f93b84c855f0506e51c50babb04b6f4a64a8
 
+ENV HOME=/config \
+    TITLE=AyuGram \
+    PIXELFLUX_WAYLAND=true \
+    XCURSOR_THEME=Adwaita \
+    CUSTOM_PORT=3000 \
+    CUSTOM_HTTPS_PORT=3001 \
+    SELKIES_WM=true \
+    SELKIES_AUDIO_ENABLED=true \
+    SELKIES_FILE_TRANSFERS=upload,download \
+    SELKIES_UI_SIDEBAR_SHOW_FILES=true \
+    SELKIES_ENABLE_CLIPBOARD=true \
+    SELKIES_ENABLE_BASIC_AUTH=false \
+    SELKIES_APP_RESTART=true
+
 RUN set -eux; \
     if pacman -Q curl >/dev/null 2>&1; then CURL_PREINSTALLED=1; fi; \
     pacman -Syu --noconfirm; \
-    pacman -S --noconfirm --needed curl; \
+    pacman -S --noconfirm --needed \
+        adwaita-icon-theme \
+        curl \
+        dbus \
+        libpulse \
+        ttf-liberation \
+        tzdata \
+        wl-clipboard \
+        xclip; \
     curl -fsSL -o /tmp/ayugram-desktop.pkg.tar.zst "${AYAGRAM_PKG_URL}"; \
     echo "${AYAGRAM_PKG_SHA256}  /tmp/ayugram-desktop.pkg.tar.zst" | sha256sum -c -; \
     pacman -U --noconfirm /tmp/ayugram-desktop.pkg.tar.zst; \
     rm -f /tmp/ayugram-desktop.pkg.tar.zst; \
     if [ -z "${CURL_PREINSTALLED:-}" ]; then pacman -Rns --noconfirm curl; fi; \
     pacman -Scc --noconfirm; \
-    test -x /usr/bin/AyuGram
+    groupadd --gid 65532 ayugram; \
+    useradd --uid 65532 --gid 65532 --home-dir /config --no-create-home --shell /usr/sbin/nologin ayugram; \
+    mkdir -p /config/.XDG /config/ssl /config/Desktop /config/Downloads /usr/share/selkies/www /etc/xdg/labwc /etc/xdg/openbox /defaults /tmp/.X11-unix /usr/share/icons/default; \
+    printf '[Icon Theme]\nInherits=Adwaita\n' > /usr/share/icons/default/index.theme; \
+    chmod 0700 /config/.XDG; \
+    chmod 1777 /tmp/.X11-unix; \
+    chown -R 65532:65532 /config; \
+    rm -rf \
+        /usr/share/doc/* \
+        /usr/share/man/* \
+        /usr/share/info/* \
+        /usr/share/gtk-doc/* \
+        /var/cache/pacman/pkg/* \
+        /var/lib/pacman/sync/* \
+        /var/log/* \
+        /tmp/*
+
+COPY --from=selkies-builder /opt/selkies /opt/selkies
+COPY --from=supervisor-builder /out/ayugram-supervisor /usr/local/bin/ayugram-supervisor
+COPY --chmod=0755 root/usr/local/bin/startwm /usr/local/bin/startwm
+COPY --chmod=0755 root/defaults/autostart /defaults/autostart
+
+RUN set -eux; \
+    sed -i 's/\r$//' /usr/local/bin/startwm /defaults/autostart; \
+    cp /defaults/autostart /etc/xdg/labwc/autostart; \
+    cp /defaults/autostart /etc/xdg/openbox/autostart; \
+    ln -sf /opt/selkies/bin/selkies /usr/bin/selkies; \
+    ln -sf /opt/selkies/bin/selkies-desktop /usr/bin/selkies-desktop; \
+    selkies --version; \
+    test -x /usr/bin/AyuGram; \
+    test -f /usr/share/icons/Adwaita/cursors/default; \
+    command -v setpriv xclip wl-copy
+
+EXPOSE 3000 3001
+
+VOLUME /config
+
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/usr/local/bin/ayugram-supervisor", "-healthcheck"]
+
+ENTRYPOINT ["/usr/local/bin/ayugram-supervisor"]

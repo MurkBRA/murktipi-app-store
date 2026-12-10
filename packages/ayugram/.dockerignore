@@ -1,3 +1,8 @@
 *
+!**/*_test.go
 !Dockerfile
-!README.md
+!go.mod
+!main.go
+!priv_linux.go
+!priv_other.go
+!root/**

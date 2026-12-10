@@ -37,6 +37,17 @@ jobs:
           echo "version=$DF_VERSION" >> "$GITHUB_OUTPUT"
           echo "Publishing ghcr.io/${{ env.IMAGE_NAME }}:$DF_VERSION"
 
+      - name: Set up Go 1.27
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Run Go Supervisor Unit Tests
+        working-directory: packages/ayugram
+        run: |
+          go test -v ./...
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -61,8 +72,49 @@ jobs:
           echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
           docker images ayugram:ci-test
           docker run --rm --entrypoint sh ayugram:ci-test -c '
-            test -x /usr/bin/AyuGram
+            test -x /usr/bin/AyuGram &&
+            test -f /usr/share/icons/Adwaita/cursors/default &&
+            grep -q "Inherits=Adwaita" /usr/share/icons/default/index.theme
           '
+
+          TMP_CFG=$(mktemp -d)
+          sudo chown 0:0 "$TMP_CFG"
+          sudo chmod 0755 "$TMP_CFG"
+          cleanup() {
+            docker rm -f ayugram-smoke >/dev/null 2>&1 || true
+            sudo rm -rf "$TMP_CFG"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name ayugram-smoke \
+            --shm-size=1g \
+            -p 127.0.0.1:13005:3000 \
+            -p 127.0.0.1:13006:3001 \
+            -v "${TMP_CFG}:/config" \
+            ayugram:ci-test
+
+          for _ in $(seq 1 40); do
+            if curl -kfsS https://127.0.0.1:13006/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS -I http://127.0.0.1:13005/ | grep -iq "200"
+          curl -kfsS -I https://127.0.0.1:13006/ | grep -iq "200"
+          docker exec ayugram-smoke /usr/local/bin/ayugram-supervisor -healthcheck
+          CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
+          test "$CFG_OWNER" = "65532:65532"
+          PID1_UID=$(docker exec ayugram-smoke awk '/^Uid:/{print $2}' /proc/1/status)
+          test "$PID1_UID" = "65532"
+
+          STOP_START=$(date +%s)
+          docker stop ayugram-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' ayugram-smoke)
+          test "$EXIT_CODE" = "0"
+          test "$STOP_ELAPSED" -lt 8
 
       - name: Scan image for vulnerabilities with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
