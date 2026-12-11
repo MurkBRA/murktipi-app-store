@@ -1,0 +1,65 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "mobility-print",
+  "name": "Mobility Print",
+  "port": 9163,
+  "available": true,
+  "categories": ["utilities", "network"],
+  "description": "Slim PaperCut Mobility Print server bundled with CUPS on Debian Trixie (zero Python/supervisord/sudo/wget bloat). Enables AirPrint, Android, Windows, macOS, and Chromebook printing plus PaperCut Cloud Print, with automatic non-root UID 65532 execution for Mobility Print, built-in CUPS admin password setup, virtual PDF printing, custom TLS certificate support, and graceful SIGTERM shutdown.",
+  "short_desc": "Slim PaperCut Mobility Print with CUPS print server",
+  "author": "PaperCut Software",
+  "tipi_version": 1,
+  "version": "1.0.4309",
+  "source": "https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/mobility-print",
+  "website": "https://www.papercut.com/products/free-software/mobility-print/",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: mobility-print (if left blank, falls back to mobility-print).",
+      "placeholder": "mobility-print",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "mobility-print",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "CUPS_ADMIN_USER",
+      "hint": "Username added to the lpadmin group for the CUPS web administration panel on port 631 (used when CUPS_ADMIN_PASSWORD is set). Defaults to admin.",
+      "placeholder": "admin",
+      "env_variable": "CUPS_ADMIN_USER",
+      "default": "admin",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "CUPS_ADMIN_PASSWORD",
+      "hint": "Optional password for the CUPS web administration panel (https://<host>:631/admin). Set this to add or manage printers directly from your browser without exec access.",
+      "env_variable": "CUPS_ADMIN_PASSWORD",
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "HTTPS_PORT",
+      "hint": "Host port mapped to PaperCut Mobility Print HTTPS/IPPS service (container port 9164). Defaults to 9164.",
+      "placeholder": "9164",
+      "env_variable": "HTTPS_PORT",
+      "default": 9164,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "CUPS_PORT",
+      "hint": "Host port mapped to the CUPS print server web UI and IPP endpoint (container port 631). Defaults to 631.",
+      "placeholder": "631",
+      "env_variable": "CUPS_PORT",
+      "default": 631,
+      "required": false
+    }
+  ]
+}

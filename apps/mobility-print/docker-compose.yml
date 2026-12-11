@@ -1,0 +1,37 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  mobility-print:
+    image: ghcr.io/murkbra/mobility-print:1.0.4309
+    container_name: "${CONTAINER_NAME:-mobility-print}"
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT}:9163"
+      - "${HTTPS_PORT:-9164}:9164"
+      - "${CUPS_PORT:-631}:631"
+    volumes:
+      - ${APP_DATA_DIR}/data/papercut:/home/papercut/pc-mobility-print/data
+      - ${APP_DATA_DIR}/data/cups-config:/etc/cups
+      - ${APP_DATA_DIR}/data/cups-spool:/var/spool/cups
+      - ${APP_DATA_DIR}/data/cups-cache:/var/cache/cups
+      - ${APP_DATA_DIR}/data/cups-pdf:/var/spool/cups-pdf/ANONYMOUS
+    environment:
+      - TZ=${TZ}
+      - CUPS_ADMIN_USER=${CUPS_ADMIN_USER:-admin}
+      - CUPS_ADMIN_PASSWORD
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/mobility-print-supervisor", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 9163
+
+networks:
+  tipi_main_network:
+    external: true

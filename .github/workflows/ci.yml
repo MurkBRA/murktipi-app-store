@@ -63,3 +63,8 @@ jobs:
         working-directory: packages/brave
         run: |
           go test -v ./...
+
+      - name: Run Go Unit Tests (mobility-print)
+        working-directory: packages/mobility-print
+        run: |
+          go test -v ./...

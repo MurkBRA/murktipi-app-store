@@ -54,6 +54,7 @@ Tracker:
 - REG-047: Brave slim Selkies image must avoid LSIO baseimage-selkies bloat, pin digest-locked multi-stage stages + SHA256-verified Selkies 2.3.0 with audio & file transfer, preserve all Brave locales, drop root to 65532 via Go supervisor, scan with Trivy, and track digests in Dependabot
 - REG-048: Brave must expose Selkies HTTPS port 3001 (config.json https=true + Traefik insecuretransport@file) for WebCodecs Secure Context, configure TZ/LC_ALL/GTK_THEME/BRAVE_CLI defaults with tzdata/locales support, and enable seccomp:unconfined with automatic Chromium userns sandbox detection
 - REG-049: Camoufox must map MAIN_WORLD_EVAL and its CAMOUFOX_MAIN_WORLD_EVAL alias to launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi, and report mainWorldEval in /health
+- REG-050: Mobility Print slim image must avoid Python/supervisord/sudo/wget/updater bloat via digest-pinned 3-stage Debian Trixie build, SHA256-verified PaperCut installer, Go supervisor running mobility-print as non-root UID 65532, CUPS admin password masking, Trivy scan, and Dependabot
 """
 
 import re
@@ -921,7 +922,7 @@ def test_reg_037_inter_container_communication_uses_container_name_and_port(app_
 def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app_compose):
     """[REG-038] Prioritize existing official upstream images; custom packages/ or ghcr.io/murkbra
     builds are restricted to apps with no official upstream image or explicit slim custom builds."""
-    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "pic-smaller"}
+    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller"}
 
     for app_id in app_ids:
         compose = get_app_compose(app_id)
@@ -1275,6 +1276,58 @@ def test_reg_049_camoufox_main_world_eval_and_alias(repo_root, get_app_config, g
     proxy_text = (pkg_dir / "proxy.mjs").read_text(encoding="utf-8")
     assert "CAMOUFOX_MAIN_WORLD_EVAL" in proxy_text
     assert "mainWorldEval" in proxy_text
+
+
+def test_reg_050_mobility_print_slim_cups_go_supervisor_and_trivy(repo_root, get_app_config, get_app_compose):
+    """[REG-050] Keep ghcr.io/murkbra/mobility-print lean, secure, and reproducible:
+    deny-by-default .dockerignore, digest-pinned 3-stage build (golang:1.27-alpine + debian:trixie-slim),
+    SHA256-verified PaperCut Mobility Print installer without Silver/updater/Python/supervisord/sudo/wget bloat,
+    Go supervisor running mobility-print as non-root UID 65532 with built-in -healthcheck and SIGTERM shutdown,
+    masked CUPS_ADMIN_PASSWORD, Trivy scan, SBOM/provenance, and Dependabot tracking."""
+    import yaml
+
+    cfg = get_app_config("mobility-print")
+    svc = get_app_compose("mobility-print")["services"]["mobility-print"]
+    assert svc["image"] == f"ghcr.io/murkbra/mobility-print:{cfg['version']}"
+    assert cfg["port"] == 9163
+    assert cfg["supported_architectures"] == ["amd64"]
+    assert svc["x-runtipi"]["internal_port"] == 9163
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["CUPS_ADMIN_PASSWORD"]["type"] == "password"
+    assert "default" not in fields["CUPS_ADMIN_PASSWORD"]
+
+    pkg_dir = repo_root / "packages" / "mobility-print"
+    di_lines = [
+        l.strip()
+        for l in (pkg_dir / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if l.strip() and not l.strip().startswith("#")
+    ]
+    assert di_lines[0] == "*"
+
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS supervisor-builder", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM debian:trixie-slim@sha256:[0-9a-f]{64} AS papercut-builder", df_text)
+    assert re.search(r"FROM debian:trixie-slim@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert "sha256sum -c -" in df_text
+    assert "! command -v python3" in df_text
+    assert "! command -v sudo" in df_text
+    assert "! command -v wget" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert 'CMD ["/usr/local/bin/mobility-print-supervisor", "-healthcheck"]' in df_text
+
+    wf_path = repo_root / ".github" / "workflows" / "docker-mobility-print.yml"
+    wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "schedule" in wf_data.get(True, wf_data.get("on", {}))
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert 'test "$MOB_UID" = "65532"' in wf_text
+    assert 'test "$EXIT_CODE" = "0"' in wf_text
+    assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text
+
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/mobility-print" in docker_dirs
 
 
 

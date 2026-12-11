@@ -1,0 +1,209 @@
+name: Build & Publish Mobility Print (Slim CUPS)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'packages/mobility-print/**'
+      - 'apps/mobility-print/config.json'
+      - 'apps/mobility-print/docker-compose.yml'
+      - '.github/workflows/docker-mobility-print.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'packages/mobility-print/**'
+      - 'apps/mobility-print/config.json'
+      - 'apps/mobility-print/docker-compose.yml'
+      - '.github/workflows/docker-mobility-print.yml'
+  schedule:
+    # Weekly rebuild to pick up Debian security patches
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: murkbra/mobility-print
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve & verify app version
+        id: appver
+        run: |
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('apps/mobility-print/config.json'))['version'])")
+          DF_VERSION=$(python3 -c "import re; print(re.search(r'ARG MOBILITY_PRINT_VERSION=([0-9.]+)', open('packages/mobility-print/Dockerfile').read()).group(1))")
+          if [ "$APP_VERSION" != "$DF_VERSION" ]; then
+            echo "Version mismatch: config.json=$APP_VERSION Dockerfile=$DF_VERSION" >&2
+            exit 1
+          fi
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing ghcr.io/${{ env.IMAGE_NAME }}:$APP_VERSION"
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Run Go Supervisor Unit Tests
+        working-directory: packages/mobility-print
+        run: |
+          go test -v ./...
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local linux/amd64 image for verification & Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/mobility-print
+          file: packages/mobility-print/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mobility-print:ci-test
+          build-args: |
+            MOBILITY_PRINT_VERSION=${{ steps.appver.outputs.version }}
+          cache-from: type=gha,scope=mobility-print
+          cache-to: type=gha,mode=max,scope=mobility-print
+
+      - name: Report image size and run runtime smoke tests
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect mobility-print:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "### Mobility Print Slim Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+          docker images mobility-print:ci-test
+          docker history --no-trunc=false mobility-print:ci-test
+
+          # Verify bloat tools are absent and required print binaries exist
+          docker run --rm --entrypoint sh mobility-print:ci-test -c '
+            ! command -v python3 &&
+            ! command -v supervisord &&
+            ! command -v sudo &&
+            ! command -v wget &&
+            ! command -v iptables &&
+            ! command -v systemctl &&
+            ! test -e /home/papercut/pc-mobility-print/pc-updater &&
+            ! test -e /home/papercut/pc-mobility-print/updaterconfigtool &&
+            ! test -e /home/papercut/pc-mobility-print/pc-mobility-print &&
+            command -v cupsd gs lpr lpstat lpoptions &&
+            test -x /home/papercut/pc-mobility-print/v*/mobility-print
+          '
+
+          TMP_DIR=$(mktemp -d)
+          mkdir -p "${TMP_DIR}/papercut" "${TMP_DIR}/cups-config" "${TMP_DIR}/cups-spool" "${TMP_DIR}/cups-cache" "${TMP_DIR}/cups-pdf"
+          cleanup() {
+            docker rm -f mobility-smoke >/dev/null 2>&1 || true
+            sudo rm -rf "$TMP_DIR"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name mobility-smoke \
+            -e TZ=America/Sao_Paulo \
+            -e CUPS_ADMIN_USER=printadmin \
+            -e CUPS_ADMIN_PASSWORD=test-pass-123 \
+            -p 127.0.0.1:19163:9163 \
+            -p 127.0.0.1:19164:9164 \
+            -p 127.0.0.1:10631:631 \
+            -v "${TMP_DIR}/papercut:/home/papercut/pc-mobility-print/data" \
+            -v "${TMP_DIR}/cups-config:/etc/cups" \
+            -v "${TMP_DIR}/cups-spool:/var/spool/cups" \
+            -v "${TMP_DIR}/cups-cache:/var/cache/cups" \
+            -v "${TMP_DIR}/cups-pdf:/var/spool/cups-pdf/ANONYMOUS" \
+            mobility-print:ci-test
+
+          for _ in $(seq 1 40); do
+            if curl -sS -o /dev/null http://127.0.0.1:19163/ && curl -sS -o /dev/null http://127.0.0.1:10631/; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          MOB_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -L http://127.0.0.1:19163/)
+          CUPS_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:10631/)
+          HTTPS_CODE=$(curl -k -sS -o /dev/null -w '%{http_code}' https://127.0.0.1:19164/ || true)
+          echo "HTTP responses: mobility=${MOB_CODE} https=${HTTPS_CODE} cups=${CUPS_CODE}"
+          test "$MOB_CODE" -ge 200 -a "$MOB_CODE" -lt 400
+          test "$CUPS_CODE" = "200"
+
+          # Verify CUPS config was seeded into empty bind mount and CUPS admin user exists in lpadmin
+          test -s "${TMP_DIR}/cups-config/cupsd.conf"
+          docker exec mobility-smoke id -nG printadmin | grep -qw lpadmin
+
+          # Verify mobility-print runs as non-root UID 65532 and does not inherit CUPS_ADMIN_PASSWORD
+          MOB_UID=$(docker exec mobility-smoke sh -c 'for p in /proc/[0-9]*; do [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ] && awk "/^Uid:/{print \$2}" "$p/status"; done | head -n 1')
+          echo "mobility-print UID: ${MOB_UID}"
+          test "$MOB_UID" = "65532"
+          docker exec mobility-smoke sh -c 'for p in /proc/[0-9]*; do [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ] && ! tr "\0" "\n" < "$p/environ" | grep -q "^CUPS_ADMIN_PASSWORD="; done'
+
+          # Verify built-in Go healthcheck passes
+          docker exec mobility-smoke /usr/local/bin/mobility-print-supervisor -healthcheck
+          echo "- Mobility Print HTTP (${MOB_CODE}), CUPS (${CUPS_CODE}), UID **${MOB_UID}**, seeded /etc/cups verified" >> "$GITHUB_STEP_SUMMARY"
+
+          # Verify graceful SIGTERM shutdown
+          STOP_START=$(date +%s)
+          docker stop mobility-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' mobility-smoke)
+          echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
+          echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
+          test "$EXIT_CODE" = "0"
+          test "$STOP_ELAPSED" -lt 8
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'mobility-print:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.appver.outputs.version }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - name: Build and push linux/amd64 image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/mobility-print
+          file: packages/mobility-print/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            MOBILITY_PRINT_VERSION=${{ steps.appver.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=mobility-print
+          cache-to: type=gha,mode=max,scope=mobility-print
