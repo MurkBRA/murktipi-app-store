@@ -103,6 +103,11 @@ jobs:
           TMP_DIR=$(mktemp -d)
           mkdir -p "${TMP_DIR}/papercut" "${TMP_DIR}/cups-config" "${TMP_DIR}/cups-spool" "${TMP_DIR}/cups-cache" "${TMP_DIR}/cups-pdf"
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== mobility-smoke logs on failure ==="
+              docker logs mobility-smoke 2>&1 || true
+            fi
             docker rm -f mobility-smoke >/dev/null 2>&1 || true
             sudo rm -rf "$TMP_DIR"
           }
@@ -130,7 +135,7 @@ jobs:
             sleep 0.5
           done
 
-          MOB_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -L http://127.0.0.1:19163/)
+          MOB_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:19163/)
           CUPS_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:10631/)
           HTTPS_CODE=$(curl -k -sS -o /dev/null -w '%{http_code}' https://127.0.0.1:19164/ || true)
           echo "HTTP responses: mobility=${MOB_CODE} https=${HTTPS_CODE} cups=${CUPS_CODE}"
@@ -142,10 +147,19 @@ jobs:
           docker exec mobility-smoke id -nG printadmin | grep -qw lpadmin
 
           # Verify mobility-print runs as non-root UID 65532 and does not inherit CUPS_ADMIN_PASSWORD
-          MOB_UID=$(docker exec mobility-smoke sh -c 'for p in /proc/[0-9]*; do [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ] && awk "/^Uid:/{print \$2}" "$p/status"; done | head -n 1')
+          MOB_UID=$(docker exec mobility-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ]; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
           echo "mobility-print UID: ${MOB_UID}"
           test "$MOB_UID" = "65532"
-          docker exec mobility-smoke sh -c 'for p in /proc/[0-9]*; do [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ] && ! tr "\0" "\n" < "$p/environ" | grep -q "^CUPS_ADMIN_PASSWORD="; done'
+          docker exec mobility-smoke sh -c '
+            found=0
+            for p in /proc/[0-9]*; do
+              if [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ]; then
+                found=1
+                ! tr "\0" "\n" < "$p/environ" | grep -q "^CUPS_ADMIN_PASSWORD="
+              fi
+            done
+            test "$found" = "1"
+          '
 
           # Verify built-in Go healthcheck passes
           docker exec mobility-smoke /usr/local/bin/mobility-print-supervisor -healthcheck
