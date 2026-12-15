@@ -61,7 +61,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:/usr/local/bin:$PATH" \
     LD_LIBRARY_PATH="/usr/local/lib" \
     PORT=9222 \
-    CDP_INTERNAL_PORT=9223 \
     USER_DATA_DIR=/config/profile \
     HEADLESS=virtual
 

@@ -20,8 +20,8 @@ def test_build_browser_args_defaults(monkeypatch):
     monkeypatch.delenv("BROWSER_ARGS", raising=False)
     srv = _load_server_module()
     args = srv.build_browser_args()
-    assert "--no-sandbox" in args
     assert "--disable-dev-shm-usage" in args
+    assert "--disable-gpu-sandbox" in args
 
 
 def test_build_browser_args_locale_and_proxy(monkeypatch):

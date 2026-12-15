@@ -22,7 +22,6 @@ logger = logging.getLogger("zendriver-server")
 
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("PORT", "9222"))
-CDP_INTERNAL_PORT = int(os.environ.get("CDP_INTERNAL_PORT", "9223"))
 USER_DATA_DIR = os.environ.get("USER_DATA_DIR", "/config/profile")
 WS_TOKEN = os.environ.get("WS_TOKEN", "").strip()
 HEADLESS_MODE = os.environ.get("HEADLESS", "virtual").strip().lower()
@@ -34,7 +33,6 @@ BROWSER_ARGS_EXTRA = os.environ.get("BROWSER_ARGS", "").strip()
 def build_browser_args() -> list[str]:
     """Build Chromium launch arguments from environment configuration."""
     args = [
-        "--no-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu-sandbox",
     ]
@@ -64,7 +62,7 @@ class ZendriverServer:
         self.browser: zd.Browser | None = None
         self.xvfb_proc: subprocess.Popen[bytes] | None = None
         self.http_client: aiohttp.ClientSession | None = None
-        self.cdp_port: int = CDP_INTERNAL_PORT
+        self.cdp_port: int | None = None
 
     async def start_browser(self) -> None:
         """Start optional Xvfb virtual display and launch Zendriver browser."""
@@ -84,14 +82,15 @@ class ZendriverServer:
 
         browser_args = build_browser_args()
         logger.info("Launching Zendriver (headless=%s, user_data_dir=%s)", headless, USER_DATA_DIR)
+        # Do not pass host/port to zd.start(); zendriver treats (host, port) as connect_existing=True
+        # and skips spawning the Chromium process.
         self.browser = await zd.start(
             headless=headless,
             user_data_dir=USER_DATA_DIR,
             browser_args=browser_args,
-            host="127.0.0.1",
-            port=CDP_INTERNAL_PORT,
+            sandbox=False,
         )
-        self.cdp_port = getattr(getattr(self.browser, "config", None), "port", None) or CDP_INTERNAL_PORT
+        self.cdp_port = self.browser.config.port
         self.http_client = aiohttp.ClientSession()
         logger.info("Zendriver ready; proxying CDP 127.0.0.1:%d -> %s:%d", self.cdp_port, LISTEN_HOST, LISTEN_PORT)
 
@@ -116,7 +115,7 @@ class ZendriverServer:
 
     async def handle_health(self, _request: web.Request) -> web.Response:
         """Healthcheck endpoint verifying internal CDP responsiveness."""
-        if not self.http_client:
+        if not self.http_client or not self.cdp_port:
             return web.json_response({"status": "starting"}, status=503)
         try:
             async with self.http_client.get(
@@ -133,12 +132,20 @@ class ZendriverServer:
         """Proxy HTTP and WebSocket CDP requests to the internal Chromium instance."""
         if not is_authorized(request):
             return web.json_response({"error": "Unauthorized"}, status=401)
-        if not self.http_client:
+        if not self.http_client or not self.cdp_port:
             return web.json_response({"error": "Browser not ready"}, status=503)
+
+        is_ws = request.headers.get("Upgrade", "").lower() == "websocket"
+        if request.path == "/" and not is_ws:
+            return web.json_response({
+                "status": "ok",
+                "cdp_version": f"http://{request.host}/json/version",
+                "cdp_list": f"http://{request.host}/json/list",
+            })
 
         target_url = f"http://127.0.0.1:{self.cdp_port}{request.path_qs}"
 
-        if request.headers.get("Upgrade", "").lower() == "websocket":
+        if is_ws:
             ws_server = web.WebSocketResponse()
             await ws_server.prepare(request)
             ws_target_url = f"ws://127.0.0.1:{self.cdp_port}{request.path_qs}"
@@ -166,6 +173,11 @@ class ZendriverServer:
             data=await request.read(),
         ) as resp:
             body = await resp.read()
+            if request.path.startswith("/json") and body:
+                text = body.decode("utf-8", errors="replace")
+                text = text.replace(f"127.0.0.1:{self.cdp_port}", request.host)
+                text = text.replace(f"localhost:{self.cdp_port}", request.host)
+                body = text.encode("utf-8")
             headers = {
                 k: v
                 for k, v in resp.headers.items()
