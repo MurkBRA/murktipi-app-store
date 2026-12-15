@@ -1,18 +1,33 @@
-# Ngrok Tunnel Agent
+# Ngrok
 
-**Ngrok** exposes local services and Runtipi containers over secure HTTPS tunnels using the official **`ngrok/ngrok:3.39.13-alpine`** image, with the local web inspector available on `${APP_PORT}` (default **`4040`**).
+**[Ngrok](https://ngrok.com)** creates secure, instant HTTPS tunnels to expose local Runtipi services or internal Docker containers to the internet without opening router ports or configuring dynamic DNS.
 
-Because it runs as a single container directly on `tipi_main_network`, Runtipi does not generate extra per-app IPAM subnets or `depends_on` dependencies.
+## Features
+
+- **Zero-Port-Forwarding Tunnels:** Expose local services behind NAT or CGNAT safely over encrypted tunnels.
+- **Static Domain Support:** Bind your Ngrok static domain (`NGROK_URL`) directly to any container or port.
+- **Built-In Request Inspector:** Inspect HTTP traffic, headers, and replay webhooks live via the web dashboard on port `4040`.
+- **Docker Network Ready:** Forward directly to other Runtipi containers on `tipi_main_network` (such as `runtipi-reverse-proxy:80`).
+
+## Quick Start
+
+Set `NGROK_AUTHTOKEN`, `NGROK_URL`, and `NGROK_TARGET` in the app configuration, then open `http://<server-ip>:4040` to inspect live tunnel requests.
 
 ## Configuration
 
-The container executes:
+| Variable | Description | Default |
+| --- | --- | --- |
+| `NGROK_AUTHTOKEN` | Authentication token from your Ngrok dashboard | *(empty)* |
+| `NGROK_URL` | Static Ngrok domain or endpoint URL | *(empty)* |
+| `NGROK_TARGET` | Target port or `host:port` to forward | `80` |
+| `CONTAINER_NAME` | Custom Docker container name | `ngrok` |
 
-```sh
-ngrok http --url=${NGROK_URL} ${NGROK_TARGET:-80}
-```
+## Persistent Data
 
-- **`NGROK_AUTHTOKEN` (Required):** Ngrok authentication token from your Ngrok dashboard.
-- **`NGROK_URL` (Required):** Static Ngrok domain passed to `--url` (for example `my-url.ngrok-free.dev`).
-- **`NGROK_TARGET` (Optional):** Upstream port or `service:port` target (defaults to `80` when left blank; supports values such as `80`, `8080`, `runtipi-reverse-proxy:80`, or `<container>:<port>`).
-- **`CONTAINER_NAME` (Optional):** Custom Docker container name (defaults to `ngrok`).
+Ngrok runs statelessly without persistent host volumes.
+
+## Links
+
+- [Official Website](https://ngrok.com)
+- [Ngrok Documentation](https://ngrok.com/docs)
+- [Source Code (GitHub)](https://github.com/ngrok)

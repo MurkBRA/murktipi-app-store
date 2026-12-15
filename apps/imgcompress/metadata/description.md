@@ -1,20 +1,36 @@
 # ImgCompress
 
-**ImgCompress** is a self-hosted web application for compressing, converting, resizing, and optimizing images locally without uploading files to external third-party services.
+**[ImgCompress](https://imgcompress.karimzouine.com)** is a fast, self-hosted batch image compressor with a clean web interface. Optimize JPEG, PNG, WebP, AVIF, and SVG files locally without uploading private images to third-party cloud services.
 
-## Key Features
+## Features
 
-- **70+ Supported Formats:** Compress and convert between modern and legacy image formats including JPEG, PNG, WebP, AVIF, JPEG XL, HEIC, GIF, SVG, TIFF, BMP, PDF, and camera RAW files.
-- **Batch Processing & Fine-Grained Control:** Process single images or multi-file batches with adjustable compression targets, quality sliders, resizing options, and EXIF metadata stripping.
-- **AI-Powered Enhancements:** Built-in support for AI upscaling and automated background removal.
-- **Lightweight Non-Root Container:** Runs unprivileged (`nonroot` user) and listens on internal port `5000` (exposed on host port `3001` by default).
+- **Multi-Format Optimization:** Supports JPEG, PNG, WebP, AVIF, and SVG compression with quality controls.
+- **Batch Processing:** Drag and drop multiple images and download compressed results individually or as a ZIP archive.
+- **Privacy-First:** All image processing happens locally inside your own server.
+- **Apprise Notifications:** Optional batch completion alerts via `NOTIFY_URL`.
 
-## Optional Configuration
+## Quick Start
 
-All application settings are optional and fall back to upstream defaults when left unset:
+Open `http://<server-ip>:3001` in your browser and drag and drop images to start compressing.
 
-- **Container Name (`CONTAINER_NAME`):** Custom Docker container name (defaults to `imgcompress`).
-- **Max Upload Size (`MAX_UPLOAD_SIZE_MB`):** Maximum upload size limit in megabytes (defaults to `40960` MB when unset).
-- **Web Workers (`WEB_WORKERS`):** Worker concurrency setting, either `auto` or a positive integer.
-- **UI & Background Toggles:** Independently disable the sidebar mascot (`DISABLE_LOGO`), automatic storage management (`DISABLE_STORAGE_MANAGEMENT`), or GitHub update checks (`DISABLE_UPDATE_CHECK`).
-- **Notifications (`NOTIFY_URL` & `PUBLIC_BASE_URL`):** Optional Apprise notification URL and public base URL for job completion alerts.
+## Configuration
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `CONTAINER_NAME` | Custom Docker container name | `imgcompress` |
+| `MAX_UPLOAD_SIZE_MB` | Maximum upload size limit in megabytes | *(empty)* |
+| `WEB_WORKERS` | Web worker concurrency (`auto` or integer) | *(empty)* |
+| `DISABLE_LOGO` | Hide the sidebar mascot (`true`/`false`) | *(empty)* |
+| `DISABLE_STORAGE_MANAGEMENT` | Disable automatic temporary cleanup (`true`/`false`) | *(empty)* |
+| `DISABLE_UPDATE_CHECK` | Disable GitHub update checks (`true`/`false`) | *(empty)* |
+| `NOTIFY_URL` | Optional Apprise URL for completion alerts | *(empty)* |
+| `PUBLIC_BASE_URL` | Optional public base URL for notification links | *(empty)* |
+
+## Persistent Data
+
+Processed images are handled in temporary storage and automatically cleaned up unless `DISABLE_STORAGE_MANAGEMENT=true`.
+
+## Links
+
+- [Official Website](https://imgcompress.karimzouine.com)
+- [Source Code (GitHub)](https://github.com/karimz1/imgcompress)

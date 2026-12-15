@@ -1,17 +1,34 @@
-# PaperCut Mobility Print + CUPS (Slim Edition)
+# Mobility Print
 
-**PaperCut Mobility Print** makes it easy to share network and local CUPS printers with iOS/iPadOS, macOS, Windows, Android, and ChromeOS devices—both on your local network and remotely via **PaperCut Cloud Print**.
+**[PaperCut Mobility Print](https://www.papercut.com/products/free-software/mobility-print/)** makes printing effortless from Chromebooks, iPads, iPhones, Macs, Windows, and Android devices. Paired with an integrated [CUPS](https://www.cups.org/) server, it lets you share local or network printers across your LAN without complex driver setup.
 
-This custom slim image (`ghcr.io/murkbra/mobility-print`) rebuilds the `snorre0815/mobility-print` concept on a digest-pinned **`debian:trixie-slim`** base with a static Go PID 1 supervisor, removing Python 3, `supervisord`, `sudo`, `wget`, `iproute2`, `iptables`, and unused PaperCut Silver auto-updater binaries (`pc-mobility-print`, `pc-updater`, `updaterconfigtool`).
+## Features
 
-## Features Included
+- **BYOD Printing:** Native AirPrint, Mopria, and Chrome printing support with zero client driver headaches.
+- **Integrated CUPS Server:** Built-in CUPS web admin panel on port `631` to add and manage printers from your browser.
+- **Virtual PDF Printer:** Includes `cups-pdf` out of the box for instant PDF output testing.
+- **HTTPS & IPPS Support:** Serves the Mobility Print admin interface on `9163` and IPPS printing on `9164`.
 
-- **Mobility Print Admin UI (Port `9163` / HTTPS `9164`):** Manage published printers, client setup links, and PaperCut Cloud Print directly from your browser (`http://<server-ip>:9163/admin`).
-- **Integrated CUPS Print Server (Port `631`):** Includes Ghostscript, driverless IPP Everywhere filters, Gutenprint drivers, and the virtual CUPS-PDF printer (`/var/spool/cups-pdf/ANONYMOUS`).
-- **Zero-SSH CUPS Admin Setup:** Set `CUPS_ADMIN_PASSWORD` during install (with `CUPS_ADMIN_USER`, default `admin`) to sign straight into `https://<server-ip>:631/admin` and add printers (`ipp://<printer-ip>:631/ipp/print` or `socket://<printer-ip>:9100`).
-- **Custom TLS Certificates:** Place `own.crt` and `own.key` inside `${APP_DATA_DIR}/data/cups-config/ssl/` and restart the container to deploy your own certificate automatically to both CUPS and Mobility Print.
-- **Hardened Runtime & Clean Shutdown:** `mobility-print` runs as non-root **UID/GID `65532`** (`papercut`), `CUPS_ADMIN_PASSWORD` is stripped from child process environments, healthchecks run natively via `mobility-print-supervisor -healthcheck`, and `SIGTERM` shuts down both daemons cleanly.
+## Quick Start
 
-## Requirements
+Open `http://<server-ip>:9163` for the Mobility Print admin interface, or `https://<server-ip>:631/admin` to add printers in CUPS (when `CUPS_ADMIN_PASSWORD` is configured).
 
-- **Architecture:** `amd64` (`x86_64`) only — PaperCut distributes Mobility Print Linux binaries exclusively for 64-bit x86.
+## Configuration
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `CONTAINER_NAME` | Custom Docker container name | `mobility-print` |
+| `CUPS_ADMIN_USER` | CUPS `lpadmin` username (used when password is set) | `admin` |
+| `CUPS_ADMIN_PASSWORD` | Optional password for CUPS web admin on port `631` | *(empty)* |
+| `HTTPS_PORT` | Host port for Mobility Print HTTPS/IPPS | `9164` |
+| `CUPS_PORT` | Host port for CUPS web UI and IPP endpoint | `631` |
+
+## Persistent Data
+
+Printer configurations, spool files, PDF output, and Mobility Print state are persisted in `${APP_DATA_DIR}/data/` (`papercut`, `cups-config`, `cups-spool`, `cups-cache`, `cups-pdf`).
+
+## Links
+
+- [Official Website](https://www.papercut.com/products/free-software/mobility-print/)
+- [CUPS Documentation](https://www.cups.org/documentation.html)
+- [Image Source (murktipi-app-store)](https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/mobility-print)

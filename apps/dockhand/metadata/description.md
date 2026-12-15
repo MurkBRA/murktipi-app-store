@@ -1,24 +1,29 @@
 # Dockhand
 
-**Dockhand** is a modern, lightweight Docker management Web UI built for container control, visual Docker Compose orchestration, GitOps stack deployments, and multi-environment administration.
+**[Dockhand](https://dockhand.pro)** is a modern, fast, and lightweight web interface for managing Docker hosts, containers, images, volumes, networks, and Compose stacks. Designed as a clean, self-hosted Docker control plane with real-time resource monitoring.
 
-Because it runs as a single container directly on `tipi_main_network` using Dockhand's built-in SQLite storage (`/app/data`), Runtipi does not inject extra per-app IPAM subnets or sidecar database dependencies.
+## Features
 
-## Key Features
+- **Full Docker Management:** Inspect, start, stop, restart, and remove containers, images, volumes, and networks from a single dashboard.
+- **Live Logs & Terminal:** Stream container logs in real time and open interactive shell sessions in your browser.
+- **Compose & Stack Control:** Manage Docker Compose deployments and view stack topology clearly.
+- **Lightweight Footprint:** Fast startup and minimal memory usage with direct Docker socket integration.
 
-- **Container & Compose Management**: Start, stop, inspect, edit Compose stacks alongside environment variables, and monitor live container stats.
-- **Terminal, Logs & Files**: Interactive web shell (`exec`), real-time log streaming, and an in-container file browser.
-- **Built-in Persistent Storage**: Stores configuration, environments, and SQLite state directly inside `${APP_DATA_DIR}/data/dockhand:/app/data`.
-- **Multi-Environment & Security**: Connect the local `/var/run/docker.sock` socket or remote hosts via TCP or Hawser agents, with Grype/Trivy vulnerability scanning.
+## Quick Start
 
-## First-Time Setup (Required)
+Open `http://<server-ip>:3180` in your browser after installation to access the Dockhand dashboard and configure your initial administrator account.
 
-Dockhand does not auto-create a Docker environment on initial startup, so containers and stacks remain hidden until an environment is added:
+## Configuration
 
-1. Open Dockhand and go to **Settings > Environments > Add environment**.
-2. Choose **Unix socket** with path `/var/run/docker.sock`.
-3. Click **Test connection** and save. Host containers and active Docker Compose stacks will appear immediately.
+| Variable | Description | Default |
+| --- | --- | --- |
+| `CONTAINER_NAME` | Custom Docker container name | `dockhand` |
 
-## Configuration Notes
+## Persistent Data
 
-- **Port Mapping**: Exposed on host port `3180` by default (customizable in Runtipi), mapped internally to container port `3000` to avoid collisions with other port `3000` services.
+Dockhand settings, user accounts, and environment configurations are persisted in `${APP_DATA_DIR}/data/dockhand` (`/app/data`).
+
+## Links
+
+- [Official Website](https://dockhand.pro)
+- [Source Code (GitHub)](https://github.com/Finsys/dockhand)

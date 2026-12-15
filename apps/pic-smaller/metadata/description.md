@@ -1,14 +1,30 @@
 # Pic Smaller
 
-**Pic Smaller** is a self-hosted, open-source batch image optimizer that processes files locally in the browser using Web Workers and WebAssembly codecs so images never leave your device.
+**[Pic Smaller](https://picsmaller.com)** is an open-source, privacy-friendly image compression web app that runs compression entirely in your browser using WebAssembly. Shrink JPEG, PNG, WebP, AVIF, SVG, and GIF files instantly with zero server uploads.
 
-## Key Features
+## Features
 
-- **PNG Compression with ImageQuant + OxiPNG:** Combines lossy color palette quantization (`libimagequant`, 2-256 colors and dithering control) with multi-level **OxiPNG** optimization (standard and Extreme Mode) for compact PNG output while keeping transparency.
-- **Multi-Format Support:** Optimizes **JPEG** (MozJPEG), **PNG** (ImageQuant + OxiPNG), **WebP**, **AVIF**, **SVG** (SVGO), **GIF**, and decodes **HEIC/HEIF** inputs.
-- **Interactive Comparison & Editing:** Split-screen before-and-after preview slider, batch resizing, ratio/pixel cropping, clipboard paste, folder import, and single-file or ZIP archive export.
-- **Lightweight Container:** Runs Next.js standalone as an unprivileged `node` user on internal port `3000` (mapped to host port `3002` by default).
+- **100% Client-Side Compression:** Uses WebAssembly codecs so images never leave your device.
+- **Wide Format Support:** Compresses JPEG, PNG, WebP, AVIF, SVG, and GIF files with real-time visual diff comparison.
+- **Batch Download:** Process multiple images at once and export them individually or as a ZIP archive.
+- **Ultra-Lightweight Container:** Served as static assets with minimal memory and CPU footprint.
 
-## Optional Configuration
+## Quick Start
 
-- **Container Name (`CONTAINER_NAME`):** Custom Docker container name (defaults to `pic-smaller`).
+Open `http://<server-ip>:3002` in your browser and drop your images onto the workspace to compare and download compressed files.
+
+## Configuration
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `CONTAINER_NAME` | Custom Docker container name | `pic-smaller` |
+
+## Persistent Data
+
+All image compression runs locally in the user's browser; no files are stored on the server.
+
+## Links
+
+- [Official Website](https://picsmaller.com)
+- [Source Code (GitHub)](https://github.com/joye61/pic-smaller)
+- [Image Source (murktipi-app-store)](https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/pic-smaller)

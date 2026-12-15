@@ -1,32 +1,35 @@
 # Email OAuth2 Proxy UI
 
-Lightweight **Go Web UI** (multi-arch `amd64`/`arm64` image published via GitHub Actions at `ghcr.io/murkbra/email-oauth2-proxy-ui`) to manage an existing **[Email OAuth2 Proxy](https://github.com/simonrob/email-oauth2-proxy)** installation on **Runtipi**.
+**Email OAuth2 Proxy UI** is a web management dashboard for [Email OAuth2 Proxy](https://github.com/simonrob/email-oauth2-proxy). It lets you inspect accounts, manage OAuth2 authorizations, edit `emailproxy.config`, view live logs, and control the proxy container without manual CLI edits.
 
----
+## Features
 
-## Key Features
+- **Visual Account & Config Management:** Add, edit, and monitor OAuth2 email accounts and proxy ports directly in the web UI.
+- **Interactive OAuth2 Authorization:** Complete Microsoft 365 and Google OAuth2 authorization flows from your browser.
+- **Live Container Control:** Restart the proxy container, toggle debug mode (`SIGUSR1`), and inspect logs in real time.
+- **Optional Session Authentication:** Protect dashboard access with `ADMIN_USER` and `ADMIN_PASSWORD`.
 
-- **1-Click OAuth Wizard & External Client Monitor:** Triggers IMAP/TLS login directly against the proxy and detects pending OAuth requests from external clients (MailCraft, Thunderbird, printers, etc.) with automatic `/oauth/callback` handling.
-- **Real-Time Dashboard & Port Probes:** Tests configured IMAP/SMTP/POP ports and displays token status stored in `credstore.config`.
-- **Provider Templates & Advanced Flows:** Ready-to-use presets for **Outlook / Office 365**, **Gmail**, **Yahoo**, **AOL**, and **Fastmail** (Mozilla Thunderbird, FairEmail, GNOME Online Accounts, Mailspring) supporting Authorization Code, Device Flow, Client Credentials (CCG), ROPCG, Google Service Account, and JWT certificates.
-- **TLS Certificate Generator & `ca-cert.crt` Download:** Generates a local X.509 v3 CA + SAN server certificate, applies TLS across all servers in 1 click, and provides `ca-cert.crt` download.
-- **Docker & Compose Port Manager:** Checks live host/Docker port availability via `/var/run/docker.sock`, supporting Compose YAML updates in `user-config` (Mode A) and/or live Docker container recreation (Mode B).
-- **INI Config Editor, Live Debug (`SIGUSR1`) & Log Streaming:** Structured and raw editing with automatic `.bak` backups plus live `/config/emailproxy.log` streaming.
+## Quick Start
 
----
+Open `http://<server-ip>:8090` in your browser. Make sure `PROXY_STORE_ID`, `PROXY_HOST`, and `PROXY_CONTAINER` match your existing Email OAuth2 Proxy installation in Runtipi.
 
-## Automatic Runtipi Integration (`ROOT_FOLDER_HOST`)
+## Configuration
 
-In Runtipi v4, **`ROOT_FOLDER_HOST`** is automatically injected into every app's `app.env` pointing to the Runtipi root directory (containing `app-data/` and `user-config/`). The container automatically mounts:
+| Variable | Description | Default |
+| --- | --- | --- |
+| `PROXY_STORE_ID` | Runtipi store subfolder of `email-oauth2-proxy` (`migrated` or `runtipi`) | `migrated` |
+| `PROXY_HOST` | Docker network hostname of `email-oauth2-proxy` | `email-oauth2-proxy` |
+| `PROXY_CONTAINER` | Exact Docker container name of `email-oauth2-proxy` | `email-oauth2-proxy` |
+| `ADMIN_USER` | Web UI login username (used when `ADMIN_PASSWORD` is set) | `admin` |
+| `ADMIN_PASSWORD` | Optional password to protect the Web UI | *(empty)* |
+| `CONTAINER_NAME` | Custom Docker container name | `email-oauth2-proxy-ui` |
 
-- **`/config`** ← `${ROOT_FOLDER_HOST}/app-data/${PROXY_STORE_ID:-migrated}/email-oauth2-proxy/data/config`
-- **`/compose`** ← `${ROOT_FOLDER_HOST}/user-config/${PROXY_STORE_ID:-migrated}/email-oauth2-proxy`
-- **`/var/run/docker.sock`** ← Host Docker socket
+## Persistent Data
 
-| Variable | Required | Default | Description |
-| :--- | :---: | :---: | :--- |
-| `PROXY_STORE_ID` | Yes | `migrated` | Store subfolder where `email-oauth2-proxy` is installed (`migrated` for migrated apps or `runtipi` for a fresh official store install). |
-| `PROXY_HOST` | Yes | `email-oauth2-proxy` | Proxy container hostname on `tipi_main_network`. |
-| `PROXY_CONTAINER` | No | `email-oauth2-proxy` | Exact Docker container name for restarts and `SIGUSR1`. |
-| `ADMIN_USER` | No | `admin` | Web UI login username (when `ADMIN_PASSWORD` is set). |
-| `ADMIN_PASSWORD` | No | *(empty)* | Web UI login password (leave blank to disable login). |
+Reads and edits the shared `emailproxy.config` directly inside `${ROOT_FOLDER_HOST}/app-data/${PROXY_STORE_ID}/email-oauth2-proxy/data/config` (`/config`).
+
+## Links
+
+- [Email OAuth2 Proxy (Upstream)](https://github.com/simonrob/email-oauth2-proxy)
+- [Image Source (murktipi-app-store)](https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/email-oauth2-proxy-ui)
+- [Store Repository](https://github.com/MurkBRA/murktipi-app-store)

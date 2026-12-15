@@ -1,23 +1,39 @@
-# Brave Browser (Slim Selkies Edition)
+# Brave Browser
 
-**Brave** is a fast, privacy-focused Chromium browser with built-in ad and tracker blocking. This custom slim image (`ghcr.io/murkbra/brave`) pairs the official **Brave Browser (`1.100.62`)** (with all original languages preserved) with the self-contained **Selkies 2.3.0** streaming engine on a minimal **`debian:trixie-slim`** base—eliminating over 1 GB of unneeded desktop bloat (`firmware-nonfree`, Qt5/Qt6, KDE/Breeze themes, compilers, Node.js, Python, and `s6-overlay`) compared to generic desktop images.
+**[Brave](https://brave.com)** is a fast, privacy-focused Chromium browser with built-in ad and tracker blocking. This containerized edition pairs Brave Browser with [Selkies](https://github.com/selkies-project/selkies) remote streaming so you can access a full desktop browser session directly from any web browser.
 
-## Features Included
+## Features
 
-- **HTTPS Secure Context (Port `3001`):** Serves HTTPS out of the box with a persistent auto-generated self-signed TLS certificate (`/config/ssl/cert.pem`) so WebCodecs, Opus audio, clipboard sync, and file transfer work cleanly over LAN IP (`https://<server-ip>:3003`) or through Runtipi's Traefik reverse proxy.
-- **WebCodecs / WebAssembly Streaming:** Smooth HTML5 remote browser session over secure WebSockets with automatic dynamic viewport resizing.
-- **Real-Time Audio (Opus):** Built-in Selkies PulseAudio server and Opus audio stream directly to your browser tab.
-- **File Transfer (Upload & Download):** Transfer files seamlessly to and from `/config/Downloads` using the Selkies sidebar.
-- **Clipboard Sync:** Bidirectional copy/paste across Wayland (`wl-clipboard`) and X11 (`xclip`).
-- **Native Chromium Sandbox & Non-Root Security:** Runs with `seccomp:unconfined` and a minimal Go supervisor that drops root privileges to UID/GID `65532` via `setpriv`, enabling Brave's built-in user-namespace sandbox automatically (with safe fallback to `--no-sandbox` if the host kernel restricts unprivileged user namespaces) and forwarding `SIGTERM` cleanly.
-- **Persistent Profile (`/config`):** Bookmarks, extensions, TLS certificates, sessions, and downloads persist across restarts under `${APP_DATA_DIR}/data/config`.
+- **Built-in Ad and Tracker Blocking:** Blocks ads, third-party trackers, and fingerprinting by default.
+- **HTML5 Remote Streaming:** Smooth WebCodecs and WebAssembly browser streaming with Opus audio, dynamic viewport resizing, and bidirectional clipboard sync.
+- **HTTPS Out of the Box:** Generates a persistent self-signed TLS certificate on port `3003` so WebCodecs, audio, and clipboard features work over LAN or reverse proxy.
+- **File Transfers:** Upload and download files directly through `/config/Downloads` using the Selkies sidebar.
+
+## Quick Start
+
+Open `https://<server-ip>:3003` in your browser. If `PASSWORD` is set, sign in with `CUSTOM_USER` (default `brave`) and your configured password.
 
 ## Configuration
 
-- **Timezone (`TZ`):** Defaults to `America/Sao_Paulo` (full `tzdata` included).
-- **Locale (`LC_ALL`):** Defaults to `pt_BR.UTF-8` (`pt_BR.UTF-8` and `en_US.UTF-8` are pre-generated; other UTF-8 locales are generated automatically on startup).
-- **Dark Mode (`GTK_THEME` / `BRAVE_CLI`):** Defaults to `GTK_THEME=Adwaita:dark` and `BRAVE_CLI=--force-dark-mode`.
-- **Authentication (`CUSTOM_USER` / `PASSWORD`):** Set `PASSWORD` to enable HTTP Basic Authentication (`CUSTOM_USER` defaults to `brave`). Leave `PASSWORD` blank for open local network access.
-- **Display Backend (`PIXELFLUX_WAYLAND`):** Defaults to `true` (Wayland via `selkies-desktop`); switch to `false` for X11 (`Xvfb`).
-- **Startup URL (`BRAVE_START_URL`):** Optional URL opened automatically when Brave starts.
-- **Shared Memory (`shm_size`):** Defaults to `1gb` for stable multi-tab rendering.
+| Variable | Description | Default |
+| --- | --- | --- |
+| `CONTAINER_NAME` | Custom Docker container name | `brave` |
+| `TZ` | Container and browser timezone | `America/Sao_Paulo` |
+| `LC_ALL` | System and browser UTF-8 locale | `pt_BR.UTF-8` |
+| `GTK_THEME` | GTK3 theme applied to browser windows | `Adwaita:dark` |
+| `BRAVE_CLI` | Extra command-line flags passed to Brave | `--force-dark-mode` |
+| `CUSTOM_USER` | HTTP Basic Auth username (when `PASSWORD` is set) | `brave` |
+| `PASSWORD` | Optional password for HTTP Basic Authentication | *(empty)* |
+| `BRAVE_START_URL` | Optional URL opened automatically on startup | *(empty)* |
+| `PIXELFLUX_WAYLAND` | Display backend (`true` for Wayland, `false` for X11) | `true` |
+| `SHM_SIZE` | Shared memory (`/dev/shm`) size for browser tabs | `1gb` |
+
+## Persistent Data
+
+Bookmarks, extensions, TLS certificates, sessions, and downloads are stored across restarts in `${APP_DATA_DIR}/data/config` (`/config`).
+
+## Links
+
+- [Official Website](https://brave.com)
+- [Selkies Project](https://github.com/selkies-project/selkies)
+- [Image Source (murktipi-app-store)](https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/brave)

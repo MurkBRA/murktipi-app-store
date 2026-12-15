@@ -1,43 +1,45 @@
-# Browserless (Headless Browser Server)
+# Browserless
 
-**Browserless v2** (`v2.64.3`) headless browser automation server for **Puppeteer**, **Playwright**, and **Chrome DevTools Protocol (CDP)**, with base browser image selection in the Runtipi installer.
+**[Browserless](https://www.browserless.io)** is a headless browser automation server that lets you run Chrome, Chromium, or Firefox remotely over WebSockets and REST APIs. Built for [Playwright](https://playwright.dev/), [Puppeteer](https://pptr.dev/), web scraping, PDF generation, and automated testing.
 
----
+## Features
 
-## Available Base Images (`ghcr.io/browserless/*:v2.64.3`)
+- **Multi-Browser Support:** Choose between Chrome, Chromium, or Firefox official Browserless v2 images.
+- **Session Management:** Controls maximum concurrent sessions, idle browser restarts, and session timeouts.
+- **Playwright & Puppeteer Ready:** Exposes a single WebSocket and HTTP endpoint on port `9222`.
+- **Preboot & CORS Controls:** Optional prebooted browser instances and CORS support for external integrations.
 
-During installation you can pick which public Browserless image to run (**`chrome`** is pre-selected by default):
+## Quick Start
 
-- **`chrome`** *(default)* — Official Google Chrome.
-- **`chromium`** — Multi-architecture Chromium.
-- **`firefox`** — Mozilla Firefox.
-- **`webkit`** — WebKit (Safari engine).
-- **`multi`** — Combined bundle (Chromium + Firefox + WebKit).
+Connect your automation client to `http://<server-ip>:9222` or `ws://<server-ip>:9222`:
 
-> **Note:** The `edge` and `sdk` variants in the Browserless repository do not provide anonymous public GHCR packages (`401/403`), so only the 5 public multi-arch (`amd64`/`arm64`) images are listed.
+```js
+// Puppeteer / Playwright
+const browser = await puppeteer.connect({
+  browserWSEndpoint: "ws://<server-ip>:9222",
+});
+```
 
----
+## Configuration
 
-## Optional Variables & `shm_size`
+| Variable | Description | Default |
+| --- | --- | --- |
+| `BROWSERLESS_IMAGE` | Browserless v2 image variant (`chrome`, `chromium`, `firefox`) | `chrome` |
+| `CONTAINER_NAME` | Custom Docker container name | `browserless` |
+| `SHM_SIZE` | Shared memory (`/dev/shm`) size | *(empty)* |
+| `MAX_CONCURRENT_SESSIONS` | Maximum concurrent browser sessions | *(empty)* |
+| `CONNECTION_TIMEOUT` | Maximum session timeout in milliseconds | *(empty)* |
+| `PREBOOT_CHROME` | Keep prebooted browser instances ready (`true`/`false`) | *(empty)* |
+| `CHROME_REFRESH_TIME` | Interval in ms to restart idle browser processes | *(empty)* |
+| `ENABLE_CORS` | Enable CORS headers on HTTP responses (`true`/`false`) | *(empty)* |
+| `DEMOING` | Enable or disable demo mode (`false`/`true`) | *(empty)* |
 
-All environment variables (except `TZ`, automatically injected by Runtipi) and `SHM_SIZE` are **optional** and define no forced defaults:
+## Persistent Data
 
-- **When left blank:**
-  - Environment variables (`MAX_CONCURRENT_SESSIONS`, `CONNECTION_TIMEOUT`, `PREBOOT_CHROME`, `CHROME_REFRESH_TIME`, `ENABLE_CORS`, `DEMOING`) are **not injected into the container** (YAML pass-through without `=`).
-  - `SHM_SIZE` uses `64m`, which matches Docker's native `/dev/shm` default when `shm_size` is omitted.
-- **Example values:**
-  - `SHM_SIZE`: `2gb`
-  - `MAX_CONCURRENT_SESSIONS`: `10`
-  - `CONNECTION_TIMEOUT`: `60000`
-  - `PREBOOT_CHROME`: `true`
-  - `CHROME_REFRESH_TIME`: `3600000`
-  - `ENABLE_CORS`: `true`
-  - `DEMOING`: `false`
+Browserless runs statelessly without persistent host data volumes.
 
----
+## Links
 
-## Connection & Ports
-
-- **Default external port:** `9222` (mapped via `${APP_PORT}:3000`)
-- **Internal endpoint on `tipi_main_network`:** `http://browserless:3000` / `ws://browserless:3000`
-- **External / host endpoint:** `http://<RUNTIPI-IP>:9222` / `ws://<RUNTIPI-IP>:9222`
+- [Official Website](https://www.browserless.io)
+- [Documentation](https://docs.browserless.io)
+- [Source Code (GitHub)](https://github.com/browserless/browserless)
