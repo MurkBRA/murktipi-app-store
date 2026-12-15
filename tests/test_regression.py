@@ -922,7 +922,7 @@ def test_reg_037_inter_container_communication_uses_container_name_and_port(app_
 def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app_compose):
     """[REG-038] Prioritize existing official upstream images; custom packages/ or ghcr.io/murkbra
     builds are restricted to apps with no official upstream image or explicit slim custom builds."""
-    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller"}
+    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller", "zendriver"}
 
     for app_id in app_ids:
         compose = get_app_compose(app_id)

@@ -6,7 +6,7 @@ services:
     image: ghcr.io/murkbra/zendriver:0.20.1
     container_name: "${CONTAINER_NAME:-zendriver}"
     restart: unless-stopped
-    shm_size: "${SHM_SIZE:-1gb}"
+    shm_size: "1gb"
     ports:
       - "${APP_PORT}:9222"
     volumes:
