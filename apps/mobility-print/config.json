@@ -8,7 +8,7 @@
   "description": "Slim PaperCut Mobility Print server bundled with CUPS on Debian Trixie (zero Python/supervisord/sudo/wget bloat). Enables AirPrint, Android, Windows, macOS, and Chromebook printing plus PaperCut Cloud Print, with automatic non-root UID 65532 execution for Mobility Print, built-in CUPS admin password setup, virtual PDF printing, custom TLS certificate support, and graceful SIGTERM shutdown.",
   "short_desc": "Slim PaperCut Mobility Print with CUPS print server",
   "author": "PaperCut Software",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "1.0.4309",
   "source": "https://github.com/MurkBRA/murktipi-app-store/tree/main/packages/mobility-print",
   "website": "https://www.papercut.com/products/free-software/mobility-print/",

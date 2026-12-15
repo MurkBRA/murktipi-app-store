@@ -8,7 +8,7 @@
   "description": "Technitium DNS Server is an authoritative and recursive DNS server for privacy, security, local network domain resolution, DNS-over-TLS/HTTPS/QUIC, and network-wide ad blocking.",
   "short_desc": "Authoritative & recursive DNS server with ad blocking and DoH/DoT/DoQ support",
   "author": "Technitium Software",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "13.2.1",
   "source": "https://github.com/TechnitiumSoftware/DnsServer",
   "website": "https://technitium.com/dns/",

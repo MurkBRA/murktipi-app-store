@@ -8,7 +8,7 @@
   "description": "Modern Docker management UI for real-time container control, visual Compose stack orchestration, Git stack deployments, interactive terminal and logs, container file browsing, vulnerability scanning, and multi-environment management via socket or Hawser.",
   "short_desc": "Modern Docker management UI with Compose stacks, terminal, logs, and built-in SQLite storage",
   "author": "Finsys",
-  "tipi_version": 2,
+  "tipi_version": 3,
   "version": "v1.0.59",
   "source": "https://github.com/Finsys/dockhand",
   "website": "https://dockhand.pro",

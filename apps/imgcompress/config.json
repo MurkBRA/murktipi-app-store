@@ -8,7 +8,7 @@
   "description": "Self-hosted image compression, conversion, resizing, AI upscaling, and background removal web app supporting over 70 image formats with local processing inside an unprivileged container.",
   "short_desc": "Self-hosted image compressor, converter, AI upscaler, and background remover",
   "author": "karimz1",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "1.0.0",
   "source": "https://github.com/karimz1/imgcompress",
   "website": "https://imgcompress.karimzouine.com",

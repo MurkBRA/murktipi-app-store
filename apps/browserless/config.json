@@ -8,7 +8,7 @@
   "description": "Self-hosted headless browser automation server (Puppeteer, Playwright, and CDP) supporting Chrome, Chromium, Firefox, WebKit, and Multi-engine images.",
   "short_desc": "Headless browser automation server (Chrome, Chromium, Firefox, WebKit, Multi)",
   "author": "Browserless",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "v2.64.3",
   "source": "https://github.com/browserless/browserless",
   "website": "https://www.browserless.io",

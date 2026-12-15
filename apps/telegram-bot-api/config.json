@@ -8,7 +8,7 @@
   "description": "Self-hosted local Telegram Bot API server packaged by aiogram. Removes standard cloud Bot API limits (such as 50 MB file uploads and 20 MB downloads, supporting up to 2000 MB), enables local file access, and provides dedicated webhook and polling performance.",
   "short_desc": "Self-hosted local Telegram Bot API server by aiogram",
   "author": "aiogram / tdlib",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "latest",
   "source": "https://github.com/aiogram/telegram-bot-api",
   "website": "https://core.telegram.org/bots/api#using-a-local-bot-api-server",
