@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "zendriver",
+  "name": "Zendriver",
+  "port": 9224,
+  "available": true,
+  "categories": ["development", "automation", "utilities"],
+  "description": "Optimized undetectable Chromium CDP server built on debian:trixie-slim + Python 3.12 + zendriver (cdpdriver/zendriver) with Xvfb virtual display, persistent /config/profile, optional WS_TOKEN auth, locale/proxy controls, and WebSocket/HTTP CDP proxy.",
+  "short_desc": "Optimized undetectable Chromium CDP server powered by Zendriver",
+  "author": "cdpdriver",
+  "tipi_version": 1,
+  "version": "0.20.1",
+  "source": "https://github.com/cdpdriver/zendriver",
+  "website": "https://github.com/cdpdriver/zendriver",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: zendriver.",
+      "placeholder": "zendriver",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "zendriver",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "WS_TOKEN",
+      "hint": "Optional authentication token required for CDP HTTP/WebSocket connections on port 9224. Leave blank to allow unauthenticated local access.",
+      "env_variable": "WS_TOKEN",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "HEADLESS",
+      "hint": "Browser display mode. Virtual Display runs Chromium inside Xvfb; Native Headless runs without Xvfb. Default: virtual.",
+      "env_variable": "HEADLESS",
+      "default": "virtual",
+      "required": true,
+      "options": [
+        { "label": "Virtual Display via Xvfb (Default)", "value": "virtual" },
+        { "label": "Native Headless", "value": "true" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "LOCALE",
+      "hint": "Browser language/locale (e.g. pt-BR,en-US). Leave blank for default.",
+      "placeholder": "pt-BR,en-US",
+      "env_variable": "LOCALE",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "PROXY_SERVER",
+      "hint": "Optional proxy URL (e.g. http://user:pass@host:port or socks5://host:port).",
+      "placeholder": "http://127.0.0.1:8080",
+      "env_variable": "PROXY_SERVER",
+      "required": false
+    }
+  ]
+}
