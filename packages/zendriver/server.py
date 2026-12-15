@@ -37,8 +37,6 @@ def build_browser_args() -> list[str]:
         "--no-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu-sandbox",
-        f"--remote-debugging-port={CDP_INTERNAL_PORT}",
-        "--remote-debugging-address=127.0.0.1",
     ]
     if LOCALE:
         args.append(f"--lang={LOCALE.split(',')[0].strip()}")
@@ -66,6 +64,7 @@ class ZendriverServer:
         self.browser: zd.Browser | None = None
         self.xvfb_proc: subprocess.Popen[bytes] | None = None
         self.http_client: aiohttp.ClientSession | None = None
+        self.cdp_port: int = CDP_INTERNAL_PORT
 
     async def start_browser(self) -> None:
         """Start optional Xvfb virtual display and launch Zendriver browser."""
@@ -89,9 +88,12 @@ class ZendriverServer:
             headless=headless,
             user_data_dir=USER_DATA_DIR,
             browser_args=browser_args,
+            host="127.0.0.1",
+            port=CDP_INTERNAL_PORT,
         )
+        self.cdp_port = getattr(getattr(self.browser, "config", None), "port", None) or CDP_INTERNAL_PORT
         self.http_client = aiohttp.ClientSession()
-        logger.info("Zendriver ready; proxying CDP 127.0.0.1:%d -> %s:%d", CDP_INTERNAL_PORT, LISTEN_HOST, LISTEN_PORT)
+        logger.info("Zendriver ready; proxying CDP 127.0.0.1:%d -> %s:%d", self.cdp_port, LISTEN_HOST, LISTEN_PORT)
 
     async def stop(self) -> None:
         """Gracefully shut down HTTP client, browser, and Xvfb."""
@@ -118,7 +120,7 @@ class ZendriverServer:
             return web.json_response({"status": "starting"}, status=503)
         try:
             async with self.http_client.get(
-                f"http://127.0.0.1:{CDP_INTERNAL_PORT}/json/version",
+                f"http://127.0.0.1:{self.cdp_port}/json/version",
                 timeout=aiohttp.ClientTimeout(total=3),
             ) as resp:
                 if resp.status == 200:
@@ -134,12 +136,12 @@ class ZendriverServer:
         if not self.http_client:
             return web.json_response({"error": "Browser not ready"}, status=503)
 
-        target_url = f"http://127.0.0.1:{CDP_INTERNAL_PORT}{request.path_qs}"
+        target_url = f"http://127.0.0.1:{self.cdp_port}{request.path_qs}"
 
         if request.headers.get("Upgrade", "").lower() == "websocket":
             ws_server = web.WebSocketResponse()
             await ws_server.prepare(request)
-            ws_target_url = f"ws://127.0.0.1:{CDP_INTERNAL_PORT}{request.path_qs}"
+            ws_target_url = f"ws://127.0.0.1:{self.cdp_port}{request.path_qs}"
             async with self.http_client.ws_connect(ws_target_url) as ws_client:
                 async def forward(src: Any, dst: Any) -> None:
                     async for msg in src:

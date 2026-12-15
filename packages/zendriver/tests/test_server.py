@@ -22,7 +22,6 @@ def test_build_browser_args_defaults(monkeypatch):
     args = srv.build_browser_args()
     assert "--no-sandbox" in args
     assert "--disable-dev-shm-usage" in args
-    assert "--remote-debugging-port=9223" in args
 
 
 def test_build_browser_args_locale_and_proxy(monkeypatch):
