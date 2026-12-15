@@ -44,3 +44,22 @@ def test_is_authorized_with_token(monkeypatch):
     assert srv.is_authorized(req_ok_header) is True
     assert srv.is_authorized(req_ok_query) is True
     assert srv.is_authorized(req_bad) is False
+
+
+def test_cleanup_singleton_locks(tmp_path):
+    import os
+    srv = _load_server_module()
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        p = tmp_path / name
+        try:
+            os.symlink("oldhost-123", p)
+        except OSError:
+            p.write_text("lock")
+    keep = tmp_path / "Preferences"
+    keep.write_text("{}")
+
+    srv.cleanup_singleton_locks(str(tmp_path))
+
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        assert not os.path.lexists(tmp_path / name)
+    assert keep.exists()

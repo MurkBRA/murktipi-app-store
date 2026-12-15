@@ -30,6 +30,18 @@ PROXY_SERVER = os.environ.get("PROXY_SERVER", "").strip()
 BROWSER_ARGS_EXTRA = os.environ.get("BROWSER_ARGS", "").strip()
 
 
+def cleanup_singleton_locks(user_data_dir: str) -> None:
+    """Remove stale Chromium Singleton* lock symlinks left by previous containers."""
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        lock_path = os.path.join(user_data_dir, name)
+        if os.path.lexists(lock_path):
+            try:
+                os.unlink(lock_path)
+                logger.info("Removed stale lock file: %s", lock_path)
+            except OSError as exc:
+                logger.warning("Failed to remove lock file %s: %s", lock_path, exc)
+
+
 def build_browser_args() -> list[str]:
     """Build Chromium launch arguments from environment configuration."""
     args = [
@@ -67,11 +79,19 @@ class ZendriverServer:
     async def start_browser(self) -> None:
         """Start optional Xvfb virtual display and launch Zendriver browser."""
         os.makedirs(USER_DATA_DIR, exist_ok=True)
+        cleanup_singleton_locks(USER_DATA_DIR)
         headless = HEADLESS_MODE == "true"
 
         if not headless:
             display = os.environ.get("DISPLAY", ":99")
             os.environ["DISPLAY"] = display
+            display_num = display.lstrip(":").split(".")[0]
+            for x_path in (f"/tmp/.X{display_num}-lock", f"/tmp/.X11-unix/X{display_num}"):
+                if os.path.lexists(x_path):
+                    try:
+                        os.unlink(x_path)
+                    except OSError:
+                        pass
             logger.info("Starting Xvfb on %s", display)
             self.xvfb_proc = subprocess.Popen(
                 ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
