@@ -83,13 +83,16 @@ jobs:
           set -euo pipefail
           IMAGE_SIZE=$(docker image inspect termix:ci-test --format '{{.Size}}')
           IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "Uncompressed image size (amd64): ${IMAGE_SIZE_MIB} MiB"
           echo "### Termix Slim Alpine Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB** (vs 846.7 MiB upstream)" >> "$GITHUB_STEP_SUMMARY"
           docker images termix:ci-test
           docker history --no-trunc=false termix:ci-test
 
+          echo "=== Step A: Verify pruned image contents ==="
           # Verify bloat tools, duplicate /app/html copies, sourcemaps, and drizzle snapshots are absent
           docker run --rm --entrypoint sh termix:ci-test -c '
+            set -e
             ! command -v npm &&
             ! command -v npx &&
             ! command -v python3 &&
@@ -109,6 +112,8 @@ jobs:
             test -f /app/dist/plugins/bundled-index.json &&
             test -x /app/opkssh-bundled/opkssh-linux-amd64
           '
+
+          echo "=== Step B: Boot container and wait for /health ==="
 
           TMP_DATA=$(mktemp -d)
           sudo chown 0:0 "$TMP_DATA"
@@ -161,8 +166,8 @@ jobs:
           echo "/app/data bind mount owner: ${DATA_OWNER}"
           test "$DATA_OWNER" = "65532:65532"
 
-          STARTER_UID=$(docker exec termix-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ] && tr "\0" " " < "$p/cmdline" | grep -q "starter.js"; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
-          NGINX_UID=$(docker exec termix-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "nginx" ]; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
+          STARTER_UID=$(docker exec termix-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ] && tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^/usr/local/bin/node .*starter\.js"; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
+          NGINX_UID=$(docker exec termix-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/comm" ] && [ "$(cat "$p/comm" 2>/dev/null || true)" = "nginx" ]; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
           echo "starter.js UID: ${STARTER_UID} | nginx UID: ${NGINX_UID}"
           test "$STARTER_UID" = "65532"
           test "$NGINX_UID" = "65532"
