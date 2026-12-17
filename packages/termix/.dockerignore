@@ -1,0 +1,5 @@
+*
+!go.mod
+!main.go
+!priv_linux.go
+!priv_other.go

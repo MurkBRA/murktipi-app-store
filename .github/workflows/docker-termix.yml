@@ -1,0 +1,226 @@
+name: Build & Publish Termix (Slim Alpine)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'packages/termix/**'
+      - 'apps/termix/config.json'
+      - 'apps/termix/docker-compose.yml'
+      - '.github/workflows/docker-termix.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'packages/termix/**'
+      - 'apps/termix/config.json'
+      - 'apps/termix/docker-compose.yml'
+      - '.github/workflows/docker-termix.yml'
+  schedule:
+    # Weekly rebuild to pick up Alpine and Node security patches
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: murkbra/termix
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve & verify app version
+        id: appver
+        run: |
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('apps/termix/config.json'))['version'])")
+          DF_VERSION=$(python3 -c "import re; print(re.search(r'ARG TERMIX_VERSION=([0-9.]+)', open('packages/termix/Dockerfile').read()).group(1))")
+          if [ "$APP_VERSION" != "$DF_VERSION" ]; then
+            echo "Version mismatch: config.json=$APP_VERSION Dockerfile=$DF_VERSION" >&2
+            exit 1
+          fi
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing ghcr.io/${{ env.IMAGE_NAME }}:$APP_VERSION"
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Run Go Supervisor Unit Tests
+        working-directory: packages/termix
+        run: |
+          go test -v ./...
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local linux/amd64 image for verification & Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/termix
+          file: packages/termix/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: termix:ci-test
+          build-args: |
+            TERMIX_VERSION=${{ steps.appver.outputs.version }}
+          cache-from: type=gha,scope=termix
+          cache-to: type=gha,mode=max,scope=termix
+
+      - name: Report image size and run runtime smoke tests
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect termix:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "### Termix Slim Alpine Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB** (vs 846.7 MiB upstream)" >> "$GITHUB_STEP_SUMMARY"
+          docker images termix:ci-test
+          docker history --no-trunc=false termix:ci-test
+
+          # Verify bloat tools, duplicate /app/html copies, sourcemaps, and drizzle snapshots are absent
+          docker run --rm --entrypoint sh termix:ci-test -c '
+            ! command -v npm &&
+            ! command -v npx &&
+            ! command -v python3 &&
+            ! command -v gosu &&
+            ! command -v envsubst &&
+            ! command -v git &&
+            ! test -e /app/html/plugins &&
+            ! test -e /app/html/backend &&
+            ! test -e /app/node_modules/node-pty &&
+            ! test -e /app/node_modules/@esbuild &&
+            ! test -e /app/node_modules/motion &&
+            test "$(find /app/dist/plugins -name "*.map" | wc -l)" = "0" &&
+            test "$(find /app/drizzle -name "*_snapshot.json" | wc -l)" = "0" &&
+            test -f /app/html/index.html &&
+            test -f /app/html/frame/frame.html &&
+            test -f /app/dist/backend/backend/starter.js &&
+            test -f /app/dist/plugins/bundled-index.json &&
+            test -x /app/opkssh-bundled/opkssh-linux-amd64
+          '
+
+          TMP_DATA=$(mktemp -d)
+          sudo chown 0:0 "$TMP_DATA"
+          sudo chmod 0755 "$TMP_DATA"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== termix-smoke logs on failure ==="
+              docker logs termix-smoke 2>&1 || true
+            fi
+            docker rm -f termix-smoke >/dev/null 2>&1 || true
+            sudo rm -rf "$TMP_DATA"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name termix-smoke \
+            --cap-drop ALL \
+            --cap-add CHOWN \
+            --cap-add DAC_OVERRIDE \
+            --cap-add FOWNER \
+            --cap-add SETUID \
+            --cap-add SETGID \
+            --cap-add KILL \
+            --security-opt no-new-privileges:true \
+            -e TZ=America/Sao_Paulo \
+            -p 127.0.0.1:18080:8080 \
+            -v "${TMP_DATA}:/app/data" \
+            termix:ci-test
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          HEALTH_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/health)
+          INDEX_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)
+          ASSETS_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/manifest.json)
+          echo "HTTP responses: health=${HEALTH_CODE} index=${INDEX_CODE} manifest=${ASSETS_CODE}"
+          test "$HEALTH_CODE" = "200"
+          test "$INDEX_CODE" = "200"
+          test "$ASSETS_CODE" = "200"
+
+          docker exec termix-smoke /usr/local/bin/termix-supervisor -healthcheck
+          docker exec termix-smoke /usr/local/bin/termix-recover list-admins >/dev/null
+
+          DATA_OWNER=$(stat -c '%u:%g' "$TMP_DATA")
+          echo "/app/data bind mount owner: ${DATA_OWNER}"
+          test "$DATA_OWNER" = "65532:65532"
+
+          STARTER_UID=$(docker exec termix-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ] && tr "\0" " " < "$p/cmdline" | grep -q "starter.js"; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
+          NGINX_UID=$(docker exec termix-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "nginx" ]; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
+          echo "starter.js UID: ${STARTER_UID} | nginx UID: ${NGINX_UID}"
+          test "$STARTER_UID" = "65532"
+          test "$NGINX_UID" = "65532"
+
+          echo "- HTTP /health (${HEALTH_CODE}), / (${INDEX_CODE}), /manifest.json (${ASSETS_CODE}), core UID **${STARTER_UID}**, nginx UID **${NGINX_UID}** verified" >> "$GITHUB_STEP_SUMMARY"
+
+          STOP_START=$(date +%s)
+          docker stop termix-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' termix-smoke)
+          echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
+          echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
+          test "$EXIT_CODE" = "0"
+          test "$STOP_ELAPSED" -lt 8
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'termix:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.appver.outputs.version }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - name: Build and push multi-arch image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/termix
+          file: packages/termix/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            TERMIX_VERSION=${{ steps.appver.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=termix
+          cache-to: type=gha,mode=max,scope=termix

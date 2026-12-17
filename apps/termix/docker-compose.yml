@@ -1,0 +1,47 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  termix:
+    image: ghcr.io/murkbra/termix:26.12.1
+    container_name: "${CONTAINER_NAME:-termix}"
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT}:8080"
+    volumes:
+      - ${APP_DATA_DIR}/data:/app/data
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=${TZ}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - ALLOW_REGISTRATION
+      - ALLOW_PASSWORD_LOGIN
+      - BASE_PATH
+      - TRUSTED_PROXIES
+      - REMOTE_DESKTOP_ENGINE
+      - GUACD_URL
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/termix-supervisor", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 8080
+
+networks:
+  tipi_main_network:
+    external: true

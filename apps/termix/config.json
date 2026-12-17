@@ -1,0 +1,101 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "termix",
+  "name": "Termix",
+  "port": 8080,
+  "available": true,
+  "categories": ["utilities", "development", "network"],
+  "description": "Self-hosted, plugin-based server management platform on a slim Alpine Linux image with SSH terminal, SFTP file manager, built-in remote desktop (RDP, VNC, ARD, RustDesk, Telnet) with no external guacd required, tunnels, host metrics, Docker management, per-plugin Node permission sandboxing, and automatic non-root UID 65532 execution.",
+  "short_desc": "Slim self-hosted SSH, SFTP, tunnel, and built-in remote desktop manager",
+  "author": "Termix-SSH",
+  "tipi_version": 1,
+  "version": "26.12.1",
+  "source": "https://github.com/Termix-SSH/Termix",
+  "website": "https://termix.site",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: termix (if left blank, falls back to termix).",
+      "placeholder": "termix",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "termix",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "LOG_LEVEL",
+      "hint": "Server logging verbosity. Defaults to info.",
+      "env_variable": "LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "ALLOW_REGISTRATION",
+      "hint": "Override user account registration (true or false). Leave blank to follow the admin panel setting.",
+      "placeholder": "true",
+      "regex": "^(true|false)$",
+      "pattern_error": "Enter 'true' or 'false'.",
+      "env_variable": "ALLOW_REGISTRATION",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ALLOW_PASSWORD_LOGIN",
+      "hint": "Override username and password sign-in (true or false). Leave blank to follow the admin panel setting.",
+      "placeholder": "true",
+      "regex": "^(true|false)$",
+      "pattern_error": "Enter 'true' or 'false'.",
+      "env_variable": "ALLOW_PASSWORD_LOGIN",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "BASE_PATH",
+      "hint": "Optional subpath prefix when serving Termix behind a reverse proxy (must start with /). Leave blank to serve at root.",
+      "placeholder": "/termix",
+      "regex": "^/[A-Za-z0-9_./~-]*$",
+      "pattern_error": "Must start with '/' and contain only URL-safe path characters.",
+      "env_variable": "BASE_PATH",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "TRUSTED_PROXIES",
+      "hint": "Comma-separated IPs or CIDRs trusted for X-Forwarded-For headers. Leave blank to trust private RFC1918 and loopback ranges.",
+      "placeholder": "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+      "env_variable": "TRUSTED_PROXIES",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "REMOTE_DESKTOP_ENGINE",
+      "hint": "Remote desktop protocol backend (builtin or guacd). Leave blank to use the built-in engine without requiring a separate guacd container.",
+      "placeholder": "builtin",
+      "regex": "^(builtin|guacd)$",
+      "pattern_error": "Enter 'builtin' or 'guacd'.",
+      "env_variable": "REMOTE_DESKTOP_ENGINE",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "GUACD_URL",
+      "hint": "Optional external guacd address (host:port) used only when REMOTE_DESKTOP_ENGINE is set to guacd. Leave blank when using the built-in engine.",
+      "placeholder": "guacd:4822",
+      "env_variable": "GUACD_URL",
+      "required": false
+    }
+  ]
+}

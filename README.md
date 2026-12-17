@@ -97,6 +97,12 @@ Agente oficial de túneis **Ngrok** (`ngrok/ngrok:3.39.13-alpine`) em container 
 
 - **Configuração Direta:** `NGROK_AUTHTOKEN` e `NGROK_URL` obrigatórios com `NGROK_TARGET` (padrão `80`, ex.: `80`, `8080`, `runtipi-reverse-proxy:80` ou `container:porta`) e `CONTAINER_NAME` opcionais, executando `ngrok http --url=${NGROK_URL} ${NGROK_TARGET:-80}`.
 
+### 11. 🖥️ [Termix](apps/termix)
+Plataforma self-hosted baseada em plugins para gerenciamento de servidores (**Termix** `ghcr.io/murkbra/termix:26.12.1`, compilado a partir de `Termix-SSH/Termix` sobre **Alpine 3.23 + Node 26 + Nginx + supervisor Go**), reunindo terminal SSH, gerenciador de arquivos SFTP, túneis SSH e área de trabalho remota nativa (**RDP, VNC, ARD, RustDesk e Telnet**) em **container único** sem necessidade do container auxiliar `guacd`.
+
+- **Imagem Otimizada Multi-Stage (`amd64`/`arm64`):** Elimina a duplicação de `dist/plugins` e `dist/backend` dentro de `/app/html`, remove sourcemaps (`.map`), snapshots históricos do Drizzle, pacotes npm exclusivos de frontend/desktop/CLI (`motion`, `electron-updater`, `esbuild`, `tailwindcss`, `node-pty`) e símbolos ELF de debug do Node/módulos nativos, mantendo execução core e Nginx sob UID/GID não-root `65532` e isolamento por UID de cada plugin.
+- **Configuração Limpa:** Expõe `${APP_PORT}:8080` na rede `tipi_main_network`, persistência em `${APP_DATA_DIR}/data:/app/data`, capacidades mínimas (`cap_drop: ALL` + `CHOWN`/`DAC_OVERRIDE`/`FOWNER`/`SETUID`/`SETGID`/`KILL`), `no-new-privileges:true`, healthcheck nativo em Go e variáveis opcionais pass-through (`LOG_LEVEL`, `ALLOW_REGISTRATION`, `ALLOW_PASSWORD_LOGIN`, `BASE_PATH`, `TRUSTED_PROXIES`, `REMOTE_DESKTOP_ENGINE` e `GUACD_URL`).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -134,7 +140,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_pic_smaller.py`: Testes específicos do Pic Smaller (`ghcr.io/murkbra/pic-smaller:1.1.0`, mapeamento `3002 -> 3000`, workflow multi-arch no GHCR, healthcheck, `CONTAINER_NAME` configurável e `logo.jpg`).
 - `tests/test_camoufox.py`: Testes específicos do Camoufox (`ghcr.io/murkbra/camoufox:0.5.9`, mapeamento `9223 -> 9223`, pacote `packages/camoufox/`, workflow multi-arch no GHCR, segredos mascarados, healthcheck e `logo.jpg`).
 - `tests/test_ngrok.py`: Testes específicos do Ngrok (imagem oficial `ngrok/ngrok:3.39.13-alpine`, container único sem rede IPAM/`depends_on`, mapeamento `4040 -> 4040`, `NGROK_AUTHTOKEN` e `NGROK_URL` obrigatórios, `NGROK_TARGET`/`CONTAINER_NAME` opcionais e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-038`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_termix.py`: Testes específicos do Termix (`ghcr.io/murkbra/termix:26.12.1` em Alpine 3.23 + Node 26 + supervisor Go, container único com remote desktop embutido sem `guacd`, mapeamento `8080 -> 8080`, workflow multi-arch no GHCR, healthcheck e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-051`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

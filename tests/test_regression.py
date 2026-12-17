@@ -55,6 +55,7 @@ Tracker:
 - REG-048: Brave must expose Selkies HTTPS port 3001 (config.json https=true + Traefik insecuretransport@file) for WebCodecs Secure Context, configure TZ/LC_ALL/GTK_THEME/BRAVE_CLI defaults with tzdata/locales support, and enable seccomp:unconfined with automatic Chromium userns sandbox detection
 - REG-049: Camoufox must map MAIN_WORLD_EVAL and its CAMOUFOX_MAIN_WORLD_EVAL alias to launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi, and report mainWorldEval in /health
 - REG-050: Mobility Print slim image must avoid Python/supervisord/sudo/wget/updater bloat via digest-pinned 3-stage Debian Trixie build, SHA256-verified PaperCut installer, Go supervisor running mobility-print as non-root UID 65532, CUPS admin password masking, Trivy scan, and Dependabot
+- REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.23 + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
 """
 
 import re
@@ -156,8 +157,9 @@ def test_reg_010_passwords_use_password_type(app_ids, get_app_config):
         for field in cfg.get("form_fields", []):
             var_name = field["env_variable"].lower()
             if "password" in var_name or "secret" in var_name:
-                # If it's a file path to password, text is fine; otherwise must be password
-                if "file" not in var_name:
+                # If it's a file path or boolean policy toggle (true/false), text is fine; otherwise must be password
+                is_boolean_toggle = var_name.startswith("allow_") and field.get("regex") == "^(true|false)$"
+                if "file" not in var_name and not is_boolean_toggle:
                     assert field["type"] in ("password", "random"), (
                         f"[REG-010] Regression: Sensitive field '{field['env_variable']}' in '{app_id}' must have type 'password' or 'random'"
                     )
@@ -922,7 +924,7 @@ def test_reg_037_inter_container_communication_uses_container_name_and_port(app_
 def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app_compose):
     """[REG-038] Prioritize existing official upstream images; custom packages/ or ghcr.io/murkbra
     builds are restricted to apps with no official upstream image or explicit slim custom builds."""
-    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller", "zendriver"}
+    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller", "termix", "zendriver"}
 
     for app_id in app_ids:
         compose = get_app_compose(app_id)
@@ -1328,6 +1330,67 @@ def test_reg_050_mobility_print_slim_cups_go_supervisor_and_trivy(repo_root, get
     dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
     assert "/packages/mobility-print" in docker_dirs
+
+
+def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_app_config, get_app_compose):
+    """[REG-051] Keep ghcr.io/murkbra/termix lean, reproducible, and single-container:
+    deny-by-default .dockerignore, digest-pinned Alpine 3.23 + Node 26 + Go 1.27 multi-stage build,
+    no duplicate /app/html/{plugins,backend}, no sourcemaps or drizzle snapshot JSONs, pruned non-runtime
+    npm closure, stripped Node 26 + native .node/.so binaries, Go supervisor replacing bash/gosu/envsubst,
+    single-container built-in remote desktop without termix-guacd or IPAM subnets, Trivy scan, and Dependabot."""
+    import yaml
+
+    cfg = get_app_config("termix")
+    compose = get_app_compose("termix")
+    services = compose["services"]
+    assert list(services.keys()) == ["termix"], "[REG-051] Termix 26.12.1 uses built-in remote desktop without termix-guacd"
+    svc = services["termix"]
+    assert svc["image"] == f"ghcr.io/murkbra/termix:{cfg['version']}"
+    assert cfg["port"] == 8080
+    assert cfg["supported_architectures"] == ["amd64", "arm64"]
+    assert svc["x-runtipi"]["internal_port"] == 8080
+    assert compose["networks"] == {"tipi_main_network": {"external": True}}
+
+    pkg_dir = repo_root / "packages" / "termix"
+    di_lines = [
+        l.strip()
+        for l in (pkg_dir / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if l.strip() and not l.strip().startswith("#")
+    ]
+    assert di_lines[0] == "*"
+
+    df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS supervisor-builder", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM alpine:3\.23@sha256:[0-9a-f]{64} AS source-fetch", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM node:26-slim@sha256:[0-9a-f]{64} AS js-builder", df_text)
+    assert re.search(r"FROM node:26-alpine@sha256:[0-9a-f]{64} AS native-deps", df_text)
+    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert "sha256sum -c -" in df_text
+    assert "mv /app/dist/backend /out/dist/backend" in df_text
+    assert "mv /app/dist/plugins /out/dist/plugins" in df_text
+    assert "meta/_journal.json" in df_text
+    assert "strip --strip-unneeded /usr/local/bin/node" in df_text
+    assert "! command -v npm" in df_text
+    assert "! command -v gosu" in df_text
+    assert "! command -v envsubst" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert 'CMD ["/usr/local/bin/termix-supervisor", "-healthcheck"]' in df_text
+
+    wf_path = repo_root / ".github" / "workflows" / "docker-termix.yml"
+    wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "schedule" in wf_data.get(True, wf_data.get("on", {}))
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert 'test "$STARTER_UID" = "65532"' in wf_text
+    assert 'test "$NGINX_UID" = "65532"' in wf_text
+    assert 'test "$EXIT_CODE" = "0"' in wf_text
+    assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text
+    assert "linux/amd64,linux/arm64" in wf_text
+
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/termix" in docker_dirs
+
 
 
 
