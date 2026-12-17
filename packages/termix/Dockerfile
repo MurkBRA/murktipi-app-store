@@ -263,6 +263,7 @@ RUN set -eux; \
     apk add --no-cache \
         ca-certificates \
         iputils-ping \
+        libatomic \
         libgcc \
         libstdc++ \
         nftables \
@@ -321,7 +322,9 @@ RUN set -eux; \
       }).catch((err) => { console.error(err); process.exit(1); }); \
     '; \
     test -x /app/opkssh-bundled/opkssh-linux-*; \
-    command -v nginx openssl nft ping termix-supervisor termix-health termix-recover; \
+    for bin in nginx openssl nft ping termix-supervisor termix-health termix-recover; do \
+        command -v "${bin}"; \
+    done; \
     ! command -v npm; \
     ! command -v npx; \
     ! command -v python3; \
