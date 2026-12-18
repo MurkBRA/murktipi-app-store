@@ -1,0 +1,38 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  seleniumbase:
+    image: ghcr.io/murkbra/seleniumbase:4.60.3
+    container_name: "${CONTAINER_NAME:-seleniumbase}"
+    restart: unless-stopped
+    shm_size: "${SHM_SIZE:-1gb}"
+    ports:
+      - "${APP_PORT}:9225"
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/config
+    environment:
+      - TZ=${TZ}
+      - HEADLESS=${HEADLESS:-virtual}
+      - WS_TOKEN
+      - LOCALE
+      - PROXY_SERVER
+      - USER_AGENT
+      - AD_BLOCK
+      - BLOCK_IMAGES
+      - DISABLE_CSP
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9225/health', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 9225
+
+networks:
+  tipi_main_network:
+    external: true

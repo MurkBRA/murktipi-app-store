@@ -103,6 +103,12 @@ Plataforma self-hosted baseada em plugins para gerenciamento de servidores (**Te
 - **Imagem Otimizada Multi-Stage (`amd64`/`arm64`):** Elimina a duplicação de `dist/plugins` e `dist/backend` dentro de `/app/html`, remove sourcemaps (`.map`), snapshots históricos do Drizzle, pacotes npm exclusivos de frontend/desktop/CLI (`motion`, `electron-updater`, `esbuild`, `tailwindcss`, `node-pty`) e símbolos ELF de debug do Node/módulos nativos, mantendo execução core e Nginx sob UID/GID não-root `65532` e isolamento por UID de cada plugin.
 - **Configuração Limpa:** Expõe `${APP_PORT}:8080` na rede `tipi_main_network`, persistência em `${APP_DATA_DIR}/data:/app/data`, capacidades mínimas (`cap_drop: ALL` + `CHOWN`/`DAC_OVERRIDE`/`FOWNER`/`SETUID`/`SETGID`/`KILL`), `no-new-privileges:true`, healthcheck nativo em Go e variáveis opcionais pass-through (`LOG_LEVEL`, `ALLOW_REGISTRATION`, `ALLOW_PASSWORD_LOGIN`, `BASE_PATH`, `TRUSTED_PROXIES`, `REMOTE_DESKTOP_ENGINE` e `GUACD_URL`).
 
+### 12. 🛡️ [SeleniumBase](apps/seleniumbase)
+Servidor CDP stealth para **Playwright**, **Node-RED** e **n8n** (`ghcr.io/murkbra/seleniumbase:4.60.3`, empacotando **SeleniumBase CDP Mode** sobre **`debian:trixie-slim` + Python 3.12 + Chromium + Xvfb**), permitindo conectar via `connect_over_cdp("http://<ip>:9225")` ou WebSocket direto (`ws://<ip>:9225`) na porta padrão `9225` (`${APP_PORT}:9225`), compatível com os fluxos de Camoufox, Zendriver, CloakBrowser e Browserless.
+
+- **Proxy CDP Flexível & Autenticação:** Suporta descoberta padrão (`/json/version`, `/json/list`), WebSocket direto em `/` ou `/<WS_TOKEN>`, autenticação opcional `WS_TOKEN` via `Authorization: Bearer`, `?token=` ou `/<token>`, dashboard HTML em `/` e `/health`, além de auto-recuperação do processo Chromium.
+- **Runtime Enxuto & Configurável (`amd64`/`arm64`):** Executa sob UID/GID não-root `65532` com perfil persistente `/config/profile`, display virtual `Xvfb` (`HEADLESS=virtual` ou `true`), suporte a proxy autenticado (`PROXY_SERVER`), `LOCALE`, `USER_AGENT`, `AD_BLOCK`, `BLOCK_IMAGES`, `DISABLE_CSP` e `SHM_SIZE` (`1gb`).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -141,7 +147,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_camoufox.py`: Testes específicos do Camoufox (`ghcr.io/murkbra/camoufox:0.5.9`, mapeamento `9223 -> 9223`, pacote `packages/camoufox/`, workflow multi-arch no GHCR, segredos mascarados, healthcheck e `logo.jpg`).
 - `tests/test_ngrok.py`: Testes específicos do Ngrok (imagem oficial `ngrok/ngrok:3.39.13-alpine`, container único sem rede IPAM/`depends_on`, mapeamento `4040 -> 4040`, `NGROK_AUTHTOKEN` e `NGROK_URL` obrigatórios, `NGROK_TARGET`/`CONTAINER_NAME` opcionais e `logo.jpg`).
 - `tests/test_termix.py`: Testes específicos do Termix (`ghcr.io/murkbra/termix:26.12.1` em Alpine 3.23 + Node 26 + supervisor Go, container único com remote desktop embutido sem `guacd`, mapeamento `8080 -> 8080`, workflow multi-arch no GHCR, healthcheck e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-051`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_seleniumbase.py`: Testes específicos do SeleniumBase (`ghcr.io/murkbra/seleniumbase:4.60.3`, mapeamento `9225 -> 9225`, pacote `packages/seleniumbase/`, proxy CDP/WS multi-modo, workflow multi-arch com smoke test real do Playwright `connect_over_cdp`, segredos mascarados, healthcheck e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-052`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---
