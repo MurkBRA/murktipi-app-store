@@ -11,21 +11,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /build
 
-RUN --mount=type=cache,target=/etc/apk/cache \
-    apk add \
+RUN apk add --no-cache \
         binutils \
         gcc \
         linux-headers \
         musl-dev \
-        py3-pip \
+        py3-virtualenv \
         python3 \
         python3-dev
 
 COPY requirements.txt /build/requirements.txt
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    python3 -m venv --without-pip /opt/venv \
-    && pip3 install --python /opt/venv/bin/python --no-compile -r /build/requirements.txt \
+    virtualenv --symlinks /opt/venv \
+    && /opt/venv/bin/pip install --no-compile -r /build/requirements.txt \
     && test -d /opt/venv/lib/python3.12/site-packages/seleniumbase
 
 # Prune non-runtime artifacts, selenium-manager/devtools/unused-browser drivers,
