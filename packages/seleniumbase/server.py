@@ -73,7 +73,7 @@ def _chown_tree(root: Path, uid: int, gid: int) -> None:
 
 
 def _maybe_drop_privileges() -> None:
-    """Drop root privileges via setpriv to UID/GID 65532 (or PUID/PGID) after fixing /config ownership."""
+    """Drop root privileges to UID/GID 65532 (or PUID/PGID) after fixing /config ownership."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         return
     if os.environ.get("_SELENIUMBASE_PRIV_DROPPED") == "1":
@@ -95,20 +95,9 @@ def _maybe_drop_privileges() -> None:
     os.environ.setdefault("XDG_CACHE_HOME", "/config/.cache")
     logger.info("Dropping root privileges to uid=%d gid=%d", uid, gid)
 
+    # Drop UID/GID directly in Python instead of calling `setpriv`: Alpine's
+    # BusyBox setpriv lacks --reuid/--regid/--clear-groups.
     argv = [sys.executable, "-u", __file__, *sys.argv[1:]]
-    setpriv_bin = shutil.which("setpriv")
-    if setpriv_bin:
-        os.execv(
-            setpriv_bin,
-            [
-                setpriv_bin,
-                f"--reuid={uid}",
-                f"--regid={gid}",
-                "--clear-groups",
-                *argv,
-            ],
-        )
-
     if hasattr(os, "setgroups"):
         os.setgroups([])
     os.setgid(gid)
@@ -401,17 +390,28 @@ class SeleniumBaseServer:
                 except OSError:
                     pass
 
+        xvfb_log_path = "/tmp/xvfb.log"
         logger.info("Starting Xvfb on %s", display)
-        self.xvfb_proc = subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        with open(xvfb_log_path, "wb") as xvfb_log:
+            self.xvfb_proc = subprocess.Popen(
+                ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
+                stdout=subprocess.DEVNULL,
+                stderr=xvfb_log,
+            )
         x_socket = f"/tmp/.X11-unix/X{display_num}"
         for _ in range(50):
             if os.path.exists(x_socket) or self.xvfb_proc.poll() is not None:
                 break
             await asyncio.sleep(0.1)
+        if self.xvfb_proc.poll() is not None:
+            try:
+                details = Path(xvfb_log_path).read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                details = ""
+            raise RuntimeError(
+                f"Xvfb exited early with code {self.xvfb_proc.returncode}"
+                + (f": {details}" if details else "")
+            )
 
     def _stop_xvfb(self) -> None:
         if self.xvfb_proc is None:

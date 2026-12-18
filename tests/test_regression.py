@@ -1435,6 +1435,8 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
     assert "selenium/webdriver/common/macos" in df_text
     assert "selenium/webdriver/common/windows" in df_text
     assert "selenium/webdriver/common/devtools" in df_text
+    assert "distutils-precedence.pth" in df_text
+    assert "chmod 1777 /tmp/.X11-unix" in df_text
     assert "/usr/lib/chromium/locales" in df_text
     assert "dbus-x11" in df_text
     assert "tzdata" in df_text
@@ -1457,6 +1459,7 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
     assert "cleanup_singleton_locks" in server_text
     assert "authenticate_request" in server_text
     assert "os.setuid(uid)" in server_text
+    assert "setpriv_bin" not in server_text
 
     wf_path = repo_root / ".github" / "workflows" / "docker-seleniumbase.yml"
     wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))

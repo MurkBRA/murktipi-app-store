@@ -36,6 +36,7 @@ RUN set -eux; \
         "$SITE"/setuptools* \
         "$SITE"/wheel* \
         "$SITE"/_distutils_hack \
+        "$SITE"/distutils-precedence.pth \
         /opt/venv/bin/pip* \
         "$SITE"/selenium/webdriver/common/macos \
         "$SITE"/selenium/webdriver/common/windows \
@@ -112,12 +113,16 @@ RUN set -eux; \
         /var/cache/apk/* \
         /tmp/*; \
     find /usr/lib/python3.12 -type d \( -name test -o -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +; \
-    find /usr/lib/python3.12 -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+    find /usr/lib/python3.12 -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete; \
+    mkdir -p /tmp/.X11-unix; \
+    chmod 1777 /tmp/.X11-unix
 
 COPY --from=builder /opt/venv /opt/venv
 
 RUN set -eux; \
-    python -c "import ssl, sqlite3, ctypes, urllib.request, aiohttp, seleniumbase; from seleniumbase import cdp_driver, sb_cdp; print('SeleniumBase Alpine runtime verified OK')"; \
+    OUT="$(python -c "import ssl, sqlite3, ctypes, urllib.request, aiohttp, seleniumbase; from seleniumbase import cdp_driver, sb_cdp; print('SeleniumBase Alpine runtime verified OK')" 2>&1)"; \
+    echo "$OUT"; \
+    ! echo "$OUT" | grep -q "Error processing line"; \
     command -v chromium; \
     command -v Xvfb; \
     ! command -v pip; \
