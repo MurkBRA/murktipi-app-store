@@ -56,7 +56,7 @@ Tracker:
 - REG-049: Camoufox must map MAIN_WORLD_EVAL and its CAMOUFOX_MAIN_WORLD_EVAL alias to launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi, and report mainWorldEval in /health
 - REG-050: Mobility Print slim image must avoid Python/supervisord/sudo/wget/updater bloat via digest-pinned 3-stage Debian Trixie build, SHA256-verified PaperCut installer, Go supervisor running mobility-print as non-root UID 65532, CUPS admin password masking, Trivy scan, and Dependabot
 - REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.23 + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
-- REG-052: SeleniumBase slim image must follow multi-stage Debian Trixie best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb without systemd or foreign selenium-manager bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
+- REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.23 best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
 """
 
 import re
@@ -1395,9 +1395,9 @@ def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_ap
 
 def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, get_app_config, get_app_compose):
     """[REG-052] Keep ghcr.io/murkbra/seleniumbase lean, secure, and Playwright-compatible:
-    deny-by-default .dockerignore, digest-pinned multi-stage Debian Trixie build, foreign selenium-manager
-    binary pruning, managed Xvfb with headed=True/xvfb=False (no runtime pip install pyautogui),
-    authenticated proxy normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth,
+    deny-by-default .dockerignore, digest-pinned multi-stage Alpine 3.23 build, selenium-manager/devtools/
+    unused-driver/locale .pak pruning, managed Xvfb with headed=True/xvfb=False (no runtime pip install
+    pyautogui), authenticated proxy normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth,
     Playwright connect_over_cdp CI smoke test, Trivy scan, SBOM/provenance, and Dependabot."""
     import importlib.util
     import yaml
@@ -1430,13 +1430,16 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
         assert allowed in di_lines
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert re.search(r"FROM python:3\.12-slim-trixie@sha256:[0-9a-f]{64} AS builder", df_text)
-    assert re.search(r"FROM debian:trixie-slim@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS builder", df_text)
+    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS runtime", df_text)
     assert "selenium/webdriver/common/macos" in df_text
     assert "selenium/webdriver/common/windows" in df_text
+    assert "selenium/webdriver/common/devtools" in df_text
+    assert "/usr/lib/chromium/locales" in df_text
     assert "dbus-x11" in df_text
+    assert "tzdata" in df_text
     assert "strip --strip-unneeded" in df_text
-    assert "groupadd --gid 65532 seleniumbase" in df_text
+    assert "addgroup -g 65532 -S seleniumbase" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text
     assert "EXPOSE 9225" in df_text
 
@@ -1453,6 +1456,7 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
     assert "DEFAULT_NONROOT_UID = 65532" in server_text
     assert "cleanup_singleton_locks" in server_text
     assert "authenticate_request" in server_text
+    assert "os.setuid(uid)" in server_text
 
     wf_path = repo_root / ".github" / "workflows" / "docker-seleniumbase.yml"
     wf_data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))

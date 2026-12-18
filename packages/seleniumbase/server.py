@@ -90,24 +90,30 @@ def _maybe_drop_privileges() -> None:
     (config_dir / ".cache").mkdir(parents=True, exist_ok=True)
     _chown_tree(config_dir, uid, gid)
 
-    setpriv_bin = shutil.which("setpriv") or "/usr/bin/setpriv"
     os.environ["_SELENIUMBASE_PRIV_DROPPED"] = "1"
     os.environ.setdefault("HOME", "/config")
     os.environ.setdefault("XDG_CACHE_HOME", "/config/.cache")
     logger.info("Dropping root privileges to uid=%d gid=%d", uid, gid)
-    os.execv(
-        setpriv_bin,
-        [
+
+    argv = [sys.executable, "-u", __file__, *sys.argv[1:]]
+    setpriv_bin = shutil.which("setpriv")
+    if setpriv_bin:
+        os.execv(
             setpriv_bin,
-            f"--reuid={uid}",
-            f"--regid={gid}",
-            "--clear-groups",
-            sys.executable,
-            "-u",
-            __file__,
-            *sys.argv[1:],
-        ],
-    )
+            [
+                setpriv_bin,
+                f"--reuid={uid}",
+                f"--regid={gid}",
+                "--clear-groups",
+                *argv,
+            ],
+        )
+
+    if hasattr(os, "setgroups"):
+        os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    os.execv(sys.executable, argv)
 
 
 def cleanup_singleton_locks(user_data_dir: str) -> None:

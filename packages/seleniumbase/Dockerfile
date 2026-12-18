@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # =============================================================================
-# Stage 1: Builder (Python 3.12 + pip + binutils/strip)
+# Stage 1: Builder (Alpine 3.23 + Python 3.12 + C toolchain + binutils/strip)
 # =============================================================================
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -11,63 +11,58 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /build
 
-RUN rm -f /etc/apt/apt.conf.d/docker-clean \
-    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        binutils
+RUN --mount=type=cache,target=/etc/apk/cache \
+    apk add \
+        binutils \
+        gcc \
+        linux-headers \
+        musl-dev \
+        py3-pip \
+        python3 \
+        python3-dev
 
 COPY requirements.txt /build/requirements.txt
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    python3.12 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-compile -r /build/requirements.txt
+    python3 -m venv --without-pip /opt/venv \
+    && pip3 install --python /opt/venv/bin/python --no-compile -r /build/requirements.txt \
+    && test -d /opt/venv/lib/python3.12/site-packages/seleniumbase
 
-# Prune non-runtime artifacts, foreign-OS selenium-manager binaries, and strip ELF debug symbols
+# Prune non-runtime artifacts, selenium-manager/devtools/unused-browser drivers,
+# test suites, stubs, and strip ELF debug/static symbol tables.
 RUN set -eux; \
     SITE="/opt/venv/lib/python3.12/site-packages"; \
-    ARCH="$(uname -m)"; \
     rm -rf \
         "$SITE"/pip* \
+        "$SITE"/setuptools* \
+        "$SITE"/wheel* \
+        "$SITE"/_distutils_hack \
         /opt/venv/bin/pip* \
         "$SITE"/selenium/webdriver/common/macos \
         "$SITE"/selenium/webdriver/common/windows \
-        /usr/local/lib/python3.12/site-packages/pip* \
-        /usr/local/lib/python3.12/ensurepip \
-        /usr/local/lib/python3.12/idlelib \
-        /usr/local/lib/python3.12/pydoc_data \
-        /usr/local/lib/python3.12/tkinter \
-        /usr/local/lib/python3.12/lib2to3 \
-        /usr/local/lib/python3.12/turtledemo \
-        /usr/local/lib/python3.12/turtle.py \
-        /usr/local/lib/python3.12/config-3.12-* \
-        /usr/local/lib/python3.12/lib-dynload/_test*.so \
-        /usr/local/lib/python3.12/lib-dynload/readline.*.so \
-        /usr/local/lib/python3.12/lib-dynload/_dbm.*.so \
-        /usr/local/lib/python3.12/lib-dynload/_gdbm.*.so; \
-    if [ "$ARCH" = "x86_64" ]; then \
-        rm -rf "$SITE"/selenium/webdriver/common/linux-arm64; \
-    elif [ "$ARCH" = "aarch64" ]; then \
-        rm -rf "$SITE"/selenium/webdriver/common/linux-x86_64; \
-    fi; \
+        "$SITE"/selenium/webdriver/common/linux-x86_64 \
+        "$SITE"/selenium/webdriver/common/linux-arm64 \
+        "$SITE"/selenium/webdriver/common/selenium-manager* \
+        "$SITE"/selenium/webdriver/common/devtools \
+        "$SITE"/selenium/webdriver/edge \
+        "$SITE"/selenium/webdriver/firefox \
+        "$SITE"/selenium/webdriver/ie \
+        "$SITE"/selenium/webdriver/safari \
+        "$SITE"/selenium/webdriver/webkitgtk \
+        "$SITE"/selenium/webdriver/wpewebkit; \
     find "$SITE" -type d \( -name tests -o -name test -o -name __pycache__ \) -prune -exec rm -rf {} +; \
-    find "$SITE" -type f \( -name '*.pyi' -o -name '*.pyc' -o -name '*.pyo' \) -delete; \
-    find /usr/local/lib/python3.12 -type d -name __pycache__ -prune -exec rm -rf {} +; \
-    find /usr/local/lib/python3.12 -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete; \
+    find "$SITE" -type f \( -name '*.pyi' -o -name '*.pyc' -o -name '*.pyo' -o -name '*.a' -o -name '*.c' -o -name '*.h' \) -delete; \
     find "$SITE" -type f \( -name '*.so' -o -name '*.so.*' \) -exec sh -c 'for f in "$@"; do strip --strip-unneeded "$f" 2>/dev/null || true; done' _ {} +; \
-    chmod -R a+rX /opt/venv /usr/local/lib/python3.12
+    chmod -R a+rX /opt/venv
 
 # =============================================================================
-# Stage 2: Minimal Debian Trixie Runtime (Chromium + Xvfb + Python 3.12)
+# Stage 2: Minimal Alpine 3.23 Runtime (Chromium + Xvfb + Python 3.12)
 # =============================================================================
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/opt/venv/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-    LD_LIBRARY_PATH="/usr/local/lib" \
+    PATH="/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     HOME=/config \
     XDG_CACHE_HOME=/config/.cache \
     PORT=9225 \
@@ -77,44 +72,58 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+RUN set -eux; \
+    apk add --no-cache \
         ca-certificates \
         chromium \
         dbus-x11 \
-        fonts-liberation \
-        xvfb \
-    && groupadd --gid 65532 seleniumbase \
-    && useradd --uid 65532 --gid 65532 --home-dir /config --no-create-home --shell /usr/sbin/nologin seleniumbase \
-    && mkdir -p /app /config/profile /config/downloads /config/.cache \
-    && chown -R 65532:65532 /config \
-    && rm -rf \
+        font-liberation \
+        python3 \
+        tzdata \
+        xvfb; \
+    ln -sf /usr/bin/python3 /usr/bin/python; \
+    addgroup -g 65532 -S seleniumbase; \
+    adduser -u 65532 -G seleniumbase -S -D -H -h /config -s /sbin/nologin seleniumbase; \
+    mkdir -p /app /config/profile /config/downloads /config/.cache; \
+    chown -R 65532:65532 /config; \
+    if [ -d /usr/lib/chromium/locales ]; then \
+        find /usr/lib/chromium/locales -type f -name '*.pak' \
+            ! -name 'en-US*.pak' ! -name 'en-GB*.pak' \
+            ! -name 'pt-BR*.pak' ! -name 'pt-PT*.pak' \
+            ! -name 'es*.pak' -delete; \
+    fi; \
+    if [ -d /usr/share/icons/Adwaita ]; then \
+        find /usr/share/icons/Adwaita -mindepth 1 ! -name 'index.theme' -delete; \
+    fi; \
+    rm -rf \
+        /usr/lib/chromium/ui_test.pak \
+        /usr/lib/python3.12/ensurepip \
+        /usr/lib/python3.12/idlelib \
+        /usr/lib/python3.12/pydoc_data \
+        /usr/lib/python3.12/tkinter \
+        /usr/lib/python3.12/lib2to3 \
+        /usr/lib/python3.12/turtledemo \
+        /usr/lib/python3.12/turtle.py \
+        /usr/lib/python3.12/config-3.12-* \
+        /usr/share/gtk-3.0/emoji \
+        /usr/share/mime/packages \
         /usr/share/doc/* \
         /usr/share/man/* \
-        /usr/share/bash-completion \
-        /var/lib/apt/lists/* \
-        /var/cache/apt/archives/* \
-        /var/cache/debconf/* \
-        /var/log/apt/* \
-        /var/log/dpkg.log \
-        /var/tmp/* \
-        /tmp/*
+        /usr/share/info/* \
+        /var/cache/apk/* \
+        /tmp/*; \
+    find /usr/lib/python3.12 -type d \( -name test -o -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +; \
+    find /usr/lib/python3.12 -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
-COPY --from=builder /etc/services /etc/protocols /etc/
-COPY --from=builder /usr/local/bin/python3.12 /usr/local/bin/python3.12
-COPY --from=builder /usr/local/lib/libpython3.12.so* /usr/local/lib/
-COPY --from=builder /usr/local/lib/python3.12 /usr/local/lib/python3.12
 COPY --from=builder /opt/venv /opt/venv
 
-RUN ln -sf /usr/local/bin/python3.12 /usr/local/bin/python \
-    && ln -sf /usr/local/bin/python3.12 /usr/local/bin/python3 \
-    && ldconfig \
-    && python -c "import ssl, sqlite3, ctypes, urllib.request, aiohttp, seleniumbase; from seleniumbase import cdp_driver, sb_cdp; print('SeleniumBase runtime verified OK')" \
-    && command -v chromium \
-    && command -v Xvfb \
-    && command -v setpriv
+RUN set -eux; \
+    python -c "import ssl, sqlite3, ctypes, urllib.request, aiohttp, seleniumbase; from seleniumbase import cdp_driver, sb_cdp; print('SeleniumBase Alpine runtime verified OK')"; \
+    command -v chromium; \
+    command -v Xvfb; \
+    ! command -v pip; \
+    ! command -v gcc; \
+    ! command -v strip
 
 COPY --chmod=0644 config_builder.py server.py /app/
 

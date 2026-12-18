@@ -131,12 +131,13 @@ def test_seleniumbase_package_dockerfile_workflow_and_builder(repo_root, get_app
     assert f"seleniumbase=={config['version']}" in req_text
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM python:3.12-slim-trixie@sha256:" in df_text
-    assert "FROM debian:trixie-slim@sha256:" in df_text
+    assert "FROM alpine:3.23@sha256:" in df_text
     assert "AS builder" in df_text and "AS runtime" in df_text
     assert "chromium" in df_text
     assert "dbus-x11" in df_text
     assert "xvfb" in df_text
+    assert "selenium/webdriver/common/devtools" in df_text
+    assert "/usr/lib/chromium/locales" in df_text
     assert "strip --strip-unneeded" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text
     assert "EXPOSE 9225" in df_text

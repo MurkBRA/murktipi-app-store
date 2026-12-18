@@ -84,11 +84,14 @@ jobs:
           docker images seleniumbase:ci-test
           docker history --no-trunc=false seleniumbase:ci-test
 
-          # Verify build tools, pip, systemd, and foreign selenium-manager binaries are absent
+          # Verify build tools, pip, systemd, devtools, and selenium-manager bloat are absent
           docker run --rm --entrypoint sh seleniumbase:ci-test -c '
             ! command -v systemctl &&
             ! command -v pip &&
+            ! command -v gcc &&
             ! command -v strip &&
+            ! test -e /opt/venv/lib/python3.12/site-packages/selenium/webdriver/common/devtools &&
+            ! test -e /opt/venv/lib/python3.12/site-packages/selenium/webdriver/common/linux-x86_64 &&
             ! test -e /opt/venv/lib/python3.12/site-packages/selenium/webdriver/common/macos &&
             ! test -e /opt/venv/lib/python3.12/site-packages/selenium/webdriver/common/windows
           '

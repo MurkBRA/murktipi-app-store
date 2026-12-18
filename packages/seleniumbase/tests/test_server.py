@@ -170,6 +170,32 @@ def test_cleanup_singleton_locks(tmp_path, monkeypatch):
     assert keep.exists()
 
 
+def test_maybe_drop_privileges_fallback_without_setpriv(monkeypatch, tmp_path):
+    srv = _reload_server(monkeypatch)
+    monkeypatch.delenv("_SELENIUMBASE_PRIV_DROPPED", raising=False)
+    events = []
+
+    monkeypatch.setattr(srv.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(srv.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(srv, "_chown_tree", lambda root, uid, gid: events.append(("chown", str(root), uid, gid)))
+    monkeypatch.setattr(srv.os, "setgroups", lambda groups: events.append(("setgroups", list(groups))), raising=False)
+    monkeypatch.setattr(srv.os, "setgid", lambda gid: events.append(("setgid", gid)), raising=False)
+    monkeypatch.setattr(srv.os, "setuid", lambda uid: events.append(("setuid", uid)), raising=False)
+    monkeypatch.setattr(srv.os, "execv", lambda exe, argv: events.append(("execv", exe, list(argv))))
+
+    # Redirect Path("/config") creation to tmp_path by monkeypatching Path in server module
+    orig_path = srv.Path
+    monkeypatch.setattr(srv, "Path", lambda p: tmp_path if p == "/config" else orig_path(p))
+
+    srv._maybe_drop_privileges()
+
+    assert ("chown", str(tmp_path), 65532, 65532) in events
+    assert ("setgroups", []) in events
+    assert ("setgid", 65532) in events
+    assert ("setuid", 65532) in events
+    assert any(ev[0] == "execv" and ev[1] == sys.executable for ev in events)
+
+
 def test_proxy_http_json_and_ws_multimode(monkeypatch):
     async def _run():
         srv = _reload_server(monkeypatch, {"WS_TOKEN": "secret-xyz"})

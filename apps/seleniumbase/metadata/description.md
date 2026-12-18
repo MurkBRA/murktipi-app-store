@@ -1,6 +1,6 @@
 # SeleniumBase
 
-**[SeleniumBase](https://seleniumbase.io)** provides **CDP Mode** for stealthy, anti-detect Chromium automation without standard `chromedriver` or WebDriver detection flags. Packaged as a slim HTTP/WebSocket CDP server on `debian:trixie-slim`, it allows external **[Playwright](https://playwright.dev/)**, **[Node-RED](https://nodered.org/)**, **[n8n](https://n8n.io/)**, and **SeleniumBase** clients to connect remotely just like Camoufox, Zendriver, CloakBrowser, and Browserless.
+**[SeleniumBase](https://seleniumbase.io)** provides **CDP Mode** for stealthy, anti-detect Chromium automation without standard `chromedriver` or WebDriver detection flags. Packaged as a slim HTTP/WebSocket CDP server on `alpine:3.23`, it allows external **[Playwright](https://playwright.dev/)**, **[Node-RED](https://nodered.org/)**, **[n8n](https://n8n.io/)**, and **SeleniumBase** clients to connect remotely just like Camoufox, Zendriver, CloakBrowser, and Browserless.
 
 ## Features
 
