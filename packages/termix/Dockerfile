@@ -223,7 +223,8 @@ RUN set -eux; \
         rm -rf node_modules/@serialport/bindings-cpp/src; \
     fi; \
     find node_modules -type d \( -name tests -o -name test -o -name __tests__ -o -name docs -o -name example -o -name examples -o -name '@types' \) -prune -exec rm -rf {} +; \
-    find node_modules -type f \( \
+    rm -rf node_modules/moment/min node_modules/moment/src node_modules/moment/dist node_modules/moment-timezone/builds node_modules/js-md4/doc node_modules/xml2js/lib/xml2js.bc.js; \
+    find node_modules -type f ! -iname 'licen[cs]e*' ! -iname 'copying*' ! -iname 'notice*' \( \
         -name '*.map' -o -name '*.d.ts' -o -name '*.d.cts' -o -name '*.d.mts' -o -name '*.d.ts.map' \
         -o -name '*.pdb' -o -name '*.exe' -o -name '*.dll' -o -name '*.dylib' \
         -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \
@@ -255,6 +256,7 @@ ENV DATA_DIR=/app/data \
     OPKSSH_SHA256_AMD64=${OPKSSH_SHA256_AMD64} \
     OPKSSH_SHA256_ARM64=${OPKSSH_SHA256_ARM64} \
     PORT=8080 \
+    NODE_OPTIONS="--max-semi-space-size=2" \
     NODE_ENV=production
 
 WORKDIR /app

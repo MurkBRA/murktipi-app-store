@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +186,112 @@ func TestReadPackageVersion(t *testing.T) {
 	}
 	if got := readPackageVersion(pkgPath); got != "26.12.1" {
 		t.Fatalf("expected 26.12.1, got %q", got)
+	}
+}
+
+func TestOptimizeNginxConfigKeepaliveAndCaching(t *testing.T) {
+	template := `http {
+    sendfile on;
+    keepalive_timeout 65;
+
+    server {
+        listen ${PORT};
+        location / {
+            root /app/html;
+        }
+        location /health {
+            proxy_pass http://127.0.0.1:30001;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+        }
+        location ^~ /plugin-ws/ {
+            proxy_pass http://127.0.0.1:30001;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+        }
+        location /host/quick-connect {
+            proxy_pass http://127.0.0.1:30001;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection 'upgrade';
+        }
+    }
+}`
+
+	rendered := renderNginxConfig(template, nginxRenderOpts{Port: "8080"})
+	for _, want := range []string{
+		"tcp_nopush on;",
+		"tcp_nodelay on;",
+		"open_file_cache max=512 inactive=60s;",
+		"upstream termix_backend {",
+		"keepalive 32;",
+		"keepalive_timeout 4s;",
+		`proxy_set_header Connection "";`,
+		`proxy_set_header Connection "upgrade";`,
+		`proxy_set_header Connection 'upgrade';`,
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("expected %q in rendered config, got:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, "http://127.0.0.1:30001") {
+		t.Fatalf("expected direct 127.0.0.1:30001 proxy_pass replaced by termix_backend, got:\n%s", rendered)
+	}
+	if got := strings.Count(rendered, `proxy_set_header Connection "";`); got != 1 {
+		t.Fatalf("expected Connection \"\" only in non-WS proxy location (count=1), got %d:\n%s", got, rendered)
+	}
+	if second := optimizeNginxConfig(rendered); second != rendered {
+		t.Fatalf("expected optimizeNginxConfig to be idempotent")
+	}
+}
+
+func TestPrepareReadOnlyHTMLUsesSymlinksExceptMutableFiles(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "html")
+	if err := os.MkdirAll(filepath.Join(src, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "index.html"), []byte("<html></html>"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sw.js"), []byte("self;"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "manifest.json"), []byte("{}"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "assets", "app.js"), []byte("console.log(1);"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := prepareReadOnlyHTML(src, dst); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable without Windows privilege: %v", err)
+		}
+		t.Fatalf("prepareReadOnlyHTML failed: %v", err)
+	}
+
+	for _, mutable := range []string{"index.html", "sw.js"} {
+		info, err := os.Lstat(filepath.Join(dst, mutable))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected %s to be a copied regular file, got symlink", mutable)
+		}
+		if info.Mode().Perm()&0o200 == 0 {
+			t.Fatalf("expected %s to be writable for BASE_PATH patching, mode=%o", mutable, info.Mode().Perm())
+		}
+	}
+
+	for _, linked := range []string{"assets", "manifest.json"} {
+		info, err := os.Lstat(filepath.Join(dst, linked))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("expected %s to be symlinked rather than copied", linked)
+		}
 	}
 }

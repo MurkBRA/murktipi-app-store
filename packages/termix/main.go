@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -166,8 +167,8 @@ func runPhase2() error {
 	if !isDirWritable(htmlDir) {
 		tmpHTML := "/tmp/html"
 		_ = os.RemoveAll(tmpHTML)
-		if err := copyTree(htmlDir, tmpHTML); err != nil {
-			return fmt.Errorf("copy html to %s: %w", tmpHTML, err)
+		if err := prepareReadOnlyHTML(htmlDir, tmpHTML); err != nil {
+			return fmt.Errorf("prepare html in %s: %w", tmpHTML, err)
 		}
 		servedHTMLDir = tmpHTML
 	}
@@ -361,7 +362,145 @@ func renderNginxConfig(template string, opts nginxRenderOpts) string {
 		out = strings.ReplaceAll(out, "root /app/html;", "root "+opts.HTMLDir+";")
 	}
 
+	return optimizeNginxConfig(out)
+}
+
+// optimizeNginxConfig injects upstream keepalive pooling for the Node backend
+// and static open_file_cache/TCP tuning while preserving WebSocket upgrades.
+func optimizeNginxConfig(cfg string) string {
+	lines := strings.Split(cfg, "\n")
+
+	if !strings.Contains(cfg, "open_file_cache") {
+		tuned := make([]string, 0, len(lines)+5)
+		for _, line := range lines {
+			tuned = append(tuned, line)
+			if strings.TrimSpace(line) == "sendfile on;" {
+				indent := leadingWhitespace(line)
+				tuned = append(tuned,
+					indent+"tcp_nopush on;",
+					indent+"tcp_nodelay on;",
+					indent+"open_file_cache max=512 inactive=60s;",
+					indent+"open_file_cache_valid 30s;",
+					indent+"open_file_cache_min_uses 2;",
+				)
+			}
+		}
+		lines = tuned
+	}
+
+	if strings.Contains(cfg, "proxy_pass http://127.0.0.1:30001;") && !strings.Contains(cfg, "upstream termix_backend") {
+		withUpstream := make([]string, 0, len(lines)+6)
+		inserted := false
+		for _, line := range lines {
+			if !inserted && strings.TrimSpace(line) == "server {" {
+				indent := leadingWhitespace(line)
+				withUpstream = append(withUpstream,
+					indent+"upstream termix_backend {",
+					indent+"    server 127.0.0.1:30001;",
+					indent+"    keepalive 32;",
+					indent+"    keepalive_timeout 4s;",
+					indent+"}",
+					"",
+				)
+				inserted = true
+			}
+			withUpstream = append(withUpstream, line)
+		}
+		lines = withUpstream
+	}
+
+	out := make([]string, 0, len(lines))
+	inLocation := false
+	depth := 0
+	var locBlock []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inLocation {
+			if strings.HasPrefix(trimmed, "location ") && strings.HasSuffix(trimmed, "{") {
+				inLocation = true
+				depth = braceDelta(line)
+				locBlock = append(locBlock[:0], line)
+				if depth <= 0 {
+					out = append(out, rewriteLocationBlock(locBlock)...)
+					inLocation = false
+					locBlock = nil
+				}
+				continue
+			}
+			out = append(out, line)
+			continue
+		}
+		locBlock = append(locBlock, line)
+		depth += braceDelta(line)
+		if depth <= 0 {
+			out = append(out, rewriteLocationBlock(locBlock)...)
+			inLocation = false
+			locBlock = nil
+		}
+	}
+	if len(locBlock) > 0 {
+		out = append(out, locBlock...)
+	}
+
+	return strings.Join(out, "\n")
+}
+
+func rewriteLocationBlock(block []string) []string {
+	hasLegacyProxy := false
+	hasConnHeader := false
+	for _, line := range block {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "proxy_pass http://127.0.0.1:30001;" {
+			hasLegacyProxy = true
+		}
+		if strings.HasPrefix(trimmed, "proxy_set_header Connection ") {
+			hasConnHeader = true
+		}
+	}
+	if !hasLegacyProxy {
+		return block
+	}
+
+	hasHTTPVer := false
+	for _, line := range block {
+		if strings.TrimSpace(line) == "proxy_http_version 1.1;" {
+			hasHTTPVer = true
+			break
+		}
+	}
+
+	out := make([]string, 0, len(block)+1)
+	for _, line := range block {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "proxy_pass http://127.0.0.1:30001;" {
+			line = strings.Replace(line, "http://127.0.0.1:30001", "http://termix_backend", 1)
+			out = append(out, line)
+			if !hasConnHeader && !hasHTTPVer {
+				out = append(out, leadingWhitespace(line)+`proxy_set_header Connection "";`)
+				hasConnHeader = true
+			}
+			continue
+		}
+		out = append(out, line)
+		if !hasConnHeader && trimmed == "proxy_http_version 1.1;" {
+			out = append(out, leadingWhitespace(line)+`proxy_set_header Connection "";`)
+			hasConnHeader = true
+		}
+	}
 	return out
+}
+
+func braceDelta(line string) int {
+	return strings.Count(line, "{") - strings.Count(line, "}")
+}
+
+func leadingWhitespace(s string) string {
+	for i, r := range s {
+		if r != ' ' && r != '\t' {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 func formatTrustedProxies(raw string) string {
@@ -393,16 +532,13 @@ func applyBasePath(htmlDir, rawBasePath string) error {
 		}
 	}
 
-	return filepath.WalkDir(htmlDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		name := d.Name()
-		if name != "index.html" && name != "sw.js" {
-			return nil
-		}
+	for _, name := range [2]string{"index.html", "sw.js"} {
+		p := filepath.Join(htmlDir, name)
 		raw, readErr := os.ReadFile(p)
 		if readErr != nil {
+			if errors.Is(readErr, os.ErrNotExist) {
+				continue
+			}
 			return readErr
 		}
 		text := string(raw)
@@ -422,8 +558,8 @@ func applyBasePath(htmlDir, rawBasePath string) error {
 				return writeErr
 			}
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func applyDataPermissions(dataDir string, launcherMode bool) {
@@ -578,33 +714,32 @@ func readPackageVersion(pkgPath string) string {
 	return strings.TrimSpace(pkg.Version)
 }
 
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return os.MkdirAll(target, info.Mode().Perm())
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(p)
-			if err != nil {
+// prepareReadOnlyHTML populates dst with symlinks to static assets in src and
+// copies only index.html and sw.js so BASE_PATH rewriting avoids duplicating
+// the static bundle in tmpfs.
+func prepareReadOnlyHTML(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		srcPath := filepath.Join(src, name)
+		dstPath := filepath.Join(dst, name)
+		if name == "index.html" || name == "sw.js" {
+			if err := copyFile(srcPath, dstPath, 0o644); err != nil {
 				return err
 			}
-			_ = os.Remove(target)
-			return os.Symlink(link, target)
+			continue
 		}
-		return copyFile(p, target, info.Mode().Perm())
-	})
+		if err := os.Symlink(srcPath, dstPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
