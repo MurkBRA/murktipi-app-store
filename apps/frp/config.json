@@ -1,0 +1,96 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "frp",
+  "name": "frp",
+  "port": 7500,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Fast reverse proxy server (fatedier/frps:v0.72.1) for exposing local services behind NAT or firewalls to the internet, featuring token authentication, optional TLS enforcement, web dashboard on port 7500, dedicated /healthz metrics listener, and editable frps.toml configuration using environment templates.",
+  "short_desc": "Fast reverse proxy server (frps)",
+  "author": "fatedier",
+  "tipi_version": 1,
+  "version": "v0.72.1",
+  "source": "https://github.com/fatedier/frp",
+  "website": "https://gofrp.org",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "random",
+      "label": "FRP_AUTH_TOKEN",
+      "hint": "Shared authentication token required by frpc clients connecting to this server. Auto-generated on install.",
+      "min": 32,
+      "env_variable": "FRP_AUTH_TOKEN",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "FRP_DASHBOARD_USER",
+      "hint": "Username for the frps web dashboard. Defaults to admin.",
+      "placeholder": "admin",
+      "env_variable": "FRP_DASHBOARD_USER",
+      "default": "admin",
+      "required": false
+    },
+    {
+      "type": "random",
+      "label": "FRP_DASHBOARD_PASSWORD",
+      "hint": "Password for the frps web dashboard. Auto-generated on install.",
+      "min": 32,
+      "env_variable": "FRP_DASHBOARD_PASSWORD",
+      "required": true
+    },
+    {
+      "type": "number",
+      "label": "FRP_BIND_PORT",
+      "hint": "Host TCP port mapped to container port 7000 for frpc control connections. Defaults to 7000.",
+      "placeholder": "7000",
+      "env_variable": "FRP_BIND_PORT",
+      "default": 7000,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FRP_SUBDOMAIN_HOST",
+      "hint": "Base domain attached to HTTP/HTTPS subdomains requested by frpc clients. Leave blank to disable subdomain routing.",
+      "placeholder": "frp.yourdomain.com",
+      "env_variable": "FRP_SUBDOMAIN_HOST",
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "FRP_TLS_FORCE",
+      "hint": "Require TLS-encrypted control connections from frpc clients. Defaults to false.",
+      "env_variable": "FRP_TLS_FORCE",
+      "default": false,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FRP_LOG_LEVEL",
+      "hint": "Server logging verbosity. Defaults to info.",
+      "env_variable": "FRP_LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" },
+        { "label": "trace", "value": "trace" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: frp (if left blank, falls back to frp).",
+      "placeholder": "frp",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "frp",
+      "required": false
+    }
+  ]
+}

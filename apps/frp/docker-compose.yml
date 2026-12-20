@@ -1,0 +1,70 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  frp:
+    image: fatedier/frps:v0.72.1
+    container_name: "${CONTAINER_NAME:-frp}"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /etc/frp
+        if [ ! -f /etc/frp/frps.toml ]; then
+          cat <<'EOF' > /etc/frp/frps.toml
+        bindAddr = "0.0.0.0"
+        bindPort = 7000
+
+        auth.method = "token"
+        auth.token = {{ with .Envs.FRP_AUTH_TOKEN }}{{ printf "%q" . }}{{ else }}""{{ end }}
+
+        subDomainHost = {{ with .Envs.FRP_SUBDOMAIN_HOST }}{{ printf "%q" . }}{{ else }}""{{ end }}
+        transport.tls.force = {{ if eq .Envs.FRP_TLS_FORCE "true" }}true{{ else }}false{{ end }}
+
+        webServer.addr = "0.0.0.0"
+        webServer.port = 7500
+        webServer.user = {{ with .Envs.FRP_DASHBOARD_USER }}{{ printf "%q" . }}{{ else }}"admin"{{ end }}
+        webServer.password = {{ with .Envs.FRP_DASHBOARD_PASSWORD }}{{ printf "%q" . }}{{ else }}""{{ end }}
+
+        metricsServer.addr = "127.0.0.1"
+        metricsServer.port = 7501
+
+        log.to = "console"
+        log.level = {{ with .Envs.FRP_LOG_LEVEL }}{{ printf "%q" . }}{{ else }}"info"{{ end }}
+        log.maxDays = 3
+        EOF
+        fi
+        exec /usr/bin/frps -c /etc/frp/frps.toml
+    ports:
+      - "${APP_PORT}:7500"
+      - "${FRP_BIND_PORT:-7000}:7000/tcp"
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/etc/frp
+    environment:
+      - TZ=${TZ}
+      - FRP_AUTH_TOKEN=${FRP_AUTH_TOKEN}
+      - FRP_DASHBOARD_USER=${FRP_DASHBOARD_USER:-admin}
+      - FRP_DASHBOARD_PASSWORD=${FRP_DASHBOARD_PASSWORD}
+      - FRP_SUBDOMAIN_HOST
+      - FRP_TLS_FORCE=${FRP_TLS_FORCE:-false}
+      - FRP_LOG_LEVEL=${FRP_LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7501/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 7500
+
+networks:
+  tipi_main_network:
+    external: true

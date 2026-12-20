@@ -60,6 +60,7 @@ Tracker:
 - REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
 - REG-054: Pangolin must use official pinned fosrl/pangolin + traefik images in local mode without Gerbil, network_mode, or host 80/443 bindings, auto-generate valid config.yml/traefik YAML using PANGOLIN_INTERNAL_HOSTNAME, split /api/v1 -> 3000 and / -> 3002 on port 8086, mask SERVER_SECRET via random type, and avoid custom packages/workflows
 - REG-055: Netmaker must use official pinned gravitl/netmaker, gravitl/netmaker-ui, eclipse-mosquitto (websockets), and caddy images behind unified port 8087 -> 80 (no host 80/443 bindings), wait on service_healthy dependencies, hash MQTT credentials via mosquitto_passwd -c -b, preserve pass-through SERVER_HOST/BROKER_ENDPOINT/NETMAKER_PUBLIC_URL with safe IPv4/IPv6 URL derivation, enforce ordered Caddy route {} routing (@ws -> mq, /api/* -> netmaker, fallback -> ui), generate MASTER_KEY and MQ_PASSWORD via random type, and avoid custom packages/workflows
+- REG-057: frp must use official pinned fatedier/frps image (no custom package/workflow), expose dashboard port 7500 -> 7500 and TCP control port FRP_BIND_PORT -> 7000 (no host 80/443 bindings), auto-generate frps.toml with Go .Envs template placeholders (keeping secrets off disk and safe under quoting), run read_only with tmpfs /tmp for BusyBox ash heredocs, probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and FRP_DASHBOARD_PASSWORD via random type
 """
 
 import re
@@ -1668,3 +1669,52 @@ def test_reg_055_netmaker_official_unified_gateway_health_and_url_derivation(rep
 
     assert not (repo_root / "packages" / "netmaker").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-netmaker.yml").exists()
+
+
+def test_reg_057_frp_official_pinned_env_template_and_healthz(repo_root, get_app_config, get_app_compose):
+    """[REG-057] frp must use official pinned fatedier/frps:v0.72.1 matching config.json,
+    expose dashboard port 7500 -> 7500 and configurable TCP control port FRP_BIND_PORT -> 7000
+    (without binding host 80/443), auto-generate /etc/frp/frps.toml using native Go .Envs templates
+    so secrets are not persisted in plaintext, keep read_only + tmpfs /tmp for ash heredocs,
+    probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and
+    FRP_DASHBOARD_PASSWORD via random type."""
+    cfg = get_app_config("frp")
+    compose = get_app_compose("frp")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^v\d+\.\d+\.\d+$", version), f"[REG-057] Expected vX.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 7500
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["FRP_AUTH_TOKEN"]["type"] == "random"
+    assert fields["FRP_DASHBOARD_PASSWORD"]["type"] == "random"
+    assert fields["FRP_SUBDOMAIN_HOST"]["required"] is False and "default" not in fields["FRP_SUBDOMAIN_HOST"]
+
+    services = compose["services"]
+    assert list(services.keys()) == ["frp"]
+    svc = services["frp"]
+    assert svc["image"] == f"fatedier/frps:{version}"
+    assert svc["read_only"] is True
+    assert svc["tmpfs"] == ["/tmp"]
+    assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:7500", "${FRP_BIND_PORT:-7000}:7000/tcp"]
+    assert svc["x-runtipi"] == {"is_main": True, "internal_port": 7500}
+    assert svc["healthcheck"]["test"] == [
+        "CMD",
+        "wget",
+        "-q",
+        "-O",
+        "/dev/null",
+        "http://127.0.0.1:7501/healthz",
+    ]
+    assert "FRP_SUBDOMAIN_HOST" in [str(e) for e in svc["environment"]]
+
+    script = svc["entrypoint"][2]
+    assert "cat <<'EOF' > /etc/frp/frps.toml" in script
+    assert ".Envs.FRP_AUTH_TOKEN" in script
+    assert ".Envs.FRP_DASHBOARD_PASSWORD" in script
+    assert "metricsServer.addr = \"127.0.0.1\"" in script
+    assert "metricsServer.port = 7501" in script
+    assert "exec /usr/bin/frps -c /etc/frp/frps.toml" in script
+
+    assert not (repo_root / "packages" / "frp").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-frp.yml").exists()

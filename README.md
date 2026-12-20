@@ -127,6 +127,12 @@ Plataforma open-source de automação de redes **WireGuard** e VPN mesh (**Netma
 - **Gateway Único via Caddy (`8087 -> 80`):** Roteia upgrades WebSocket MQTT (`@ws`) para o Mosquitto autenticado (`1883`), chamadas REST `/api/*` para o servidor Netmaker (`8081`), `/caddy-ping` para healthcheck e o restante para o painel `netmaker-ui` (`80`), com `route {}` ordenado e `auto_https off`.
 - **Bootstrap Zero-Config & Persistência SQLite:** Gera `MASTER_KEY` e `MQ_PASSWORD` automaticamente (`type: "random"`), cria o `mosquitto.conf` com WebSockets e `password.txt` via `mosquitto_passwd -c -b`, deriva `BACKEND_URL`, `SERVER_NAME`, `SERVER_API_CONN_STRING`, `COREDNS_ADDR` e `BROKER_ENDPOINT` a partir de `NETMAKER_PUBLIC_URL` (suportando IPv4, domínios e IPv6), mantém `TELEMETRY=off` e `DISABLE_REMOTE_IP_CHECK=on`, e aguarda `service_healthy` entre os containers.
 
+### 16. 🔀 [frp](apps/frp)
+Servidor oficial **Fast Reverse Proxy** (**frps** `fatedier/frps:v0.72.1`, imagem oficial `amd64`/`arm64`) para expor serviços locais atrás de NAT ou firewall, com dashboard web autenticado na porta padrão `7500` (`${APP_PORT}:7500`) e porta de controle TCP `7000` (`${FRP_BIND_PORT:-7000}:7000/tcp`).
+
+- **Zero-Config sem Segredos em Disco:** Gera `FRP_AUTH_TOKEN` e `FRP_DASHBOARD_PASSWORD` automaticamente (`type: "random"`) e cria `${APP_DATA_DIR}/data/config/frps.toml` no primeiro boot usando templates nativos `{{ .Envs.* }}` do frp (preservando edições avançadas posteriores como KCP/QUIC, `allowPorts`, `vhostHTTPPort`, TLS ou OIDC).
+- **Runtime Endurecido & Healthcheck Moderno:** Executa com filesystem `read_only: true`, `tmpfs` em `/tmp`, `FRP_SUBDOMAIN_HOST` pass-through, `FRP_TLS_FORCE` opcional e healthcheck no listener dedicado `metricsServer` (`http://127.0.0.1:7501/healthz`).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -169,7 +175,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_headscale.py`: Testes específicos do Headscale (imagem oficial `headscale/headscale:v0.29.8`, mapeamento `8085 -> 8080`, boot zero-config via `HEADSCALE_*`, `read_only: true` + `tmpfs`, `HEADSCALE_TRUSTED_PROXIES` pass-through, healthcheck nativo `headscale health` e `logo.jpg`).
 - `tests/test_pangolin.py`: Testes específicos do Pangolin (imagens oficiais `fosrl/pangolin:1.28.3` + `traefik:v3.7.23` em modo local sem Gerbil/`network_mode`, roteamento `/api/v1 -> 3000` e `/ -> 3002` na porta `8086`, validação YAML dos heredocs gerados no primeiro boot, `SERVER_SECRET` aleatório e `logo.jpg`).
 - `tests/test_netmaker.py`: Testes específicos do Netmaker (imagens oficiais `gravitl/netmaker:v1.8.0` + `gravitl/netmaker-ui:v1.8.0` + `eclipse-mosquitto:2.0.23-openssl` + `caddy:2.11.9-alpine`, gateway único `8087 -> 80` com `route {}`, dependências `service_healthy`, `MASTER_KEY`/`MQ_PASSWORD` aleatórios, derivação de URL IPv4/IPv6 e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-055`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_frp.py`: Testes específicos do frp (imagem oficial `fatedier/frps:v0.72.1`, mapeamento `7500 -> 7500` e `FRP_BIND_PORT -> 7000/tcp`, validação TOML do `frps.toml` gerado com templates `.Envs`, `read_only: true` + `tmpfs: [/tmp]`, healthcheck `metricsServer /healthz`, credenciais `random` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-057`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---
