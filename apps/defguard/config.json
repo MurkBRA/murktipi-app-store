@@ -1,0 +1,121 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "defguard",
+  "name": "Defguard",
+  "port": 8000,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Open-source Zero-Trust access management and WireGuard VPN platform with multi-factor authentication (TOTP, FIDO2/WebAuthn), SSO/OIDC, and device posture verification. Bundles official ghcr.io/defguard/defguard:2.2.1, ghcr.io/defguard/defguard-proxy:2.2.1, ghcr.io/defguard/gateway:2.2.0, and postgres:18.7-alpine with automatic first-boot Edge/Gateway adoption, auto-generated database password, Core UI on port 8000, Edge enrollment proxy on port 8089, and WireGuard VPN on UDP 51820.",
+  "short_desc": "Zero-Trust WireGuard VPN with MFA and SSO",
+  "author": "Defguard",
+  "tipi_version": 1,
+  "version": "2.2.1",
+  "source": "https://github.com/defguard/defguard",
+  "website": "https://defguard.net",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "random",
+      "label": "DEFGUARD_DB_PASSWORD",
+      "hint": "Password for the bundled PostgreSQL 18 database (user and database: defguard). Auto-generated on install.",
+      "min": 24,
+      "env_variable": "DEFGUARD_DB_PASSWORD",
+      "required": true
+    },
+    {
+      "type": "number",
+      "label": "DEFGUARD_EDGE_PORT",
+      "hint": "Host TCP port mapped to the Defguard Edge/Proxy HTTP enrollment server (container port 8080). Defaults to 8089 to avoid conflicting with port 8080.",
+      "placeholder": "8089",
+      "env_variable": "DEFGUARD_EDGE_PORT",
+      "default": 8089,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "DEFGUARD_WG_PORT",
+      "hint": "Host UDP port mapped to the Defguard WireGuard VPN gateway (container port 51820/udp). Defaults to 51820.",
+      "placeholder": "51820",
+      "env_variable": "DEFGUARD_WG_PORT",
+      "default": 51820,
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "DEFGUARD_MASQUERADE",
+      "hint": "Enable automatic IP masquerading inside the gateway container so VPN peers can reach the host network. Defaults to true.",
+      "env_variable": "DEFGUARD_MASQUERADE",
+      "default": true,
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "DEFGUARD_COOKIE_INSECURE",
+      "hint": "Allow session cookies over plain HTTP (enable only for local LAN/IP evaluation without TLS; keep false behind HTTPS).",
+      "env_variable": "DEFGUARD_COOKIE_INSECURE",
+      "default": false,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "DEFGUARD_LOG_LEVEL",
+      "hint": "Logging verbosity for Core, Edge, and Gateway services. Defaults to info.",
+      "env_variable": "DEFGUARD_LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" },
+        { "label": "trace", "value": "trace" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name for Defguard Core. Default: defguard (if left blank, falls back to defguard).",
+      "placeholder": "defguard",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "defguard",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "edge_container_name",
+      "hint": "Custom Docker container name for Defguard Edge/Proxy. Default: defguard-edge (if left blank, falls back to defguard-edge).",
+      "placeholder": "defguard-edge",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "EDGE_CONTAINER_NAME",
+      "default": "defguard-edge",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "gateway_container_name",
+      "hint": "Custom Docker container name for Defguard VPN Gateway. Default: defguard-gateway (if left blank, falls back to defguard-gateway).",
+      "placeholder": "defguard-gateway",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "GATEWAY_CONTAINER_NAME",
+      "default": "defguard-gateway",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "db_container_name",
+      "hint": "Custom Docker container name for PostgreSQL 18. Default: defguard-db (if left blank, falls back to defguard-db).",
+      "placeholder": "defguard-db",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "DB_CONTAINER_NAME",
+      "default": "defguard-db",
+      "required": false
+    }
+  ]
+}

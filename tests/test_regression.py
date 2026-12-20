@@ -1874,7 +1874,61 @@ def test_reg_059_easytier_official_pinned_web_embed_and_clap_guards(repo_root, g
     assert not (repo_root / ".github" / "workflows" / "docker-easytier.yml").exists()
 
 
+def test_reg_060_defguard_official_stack_postgres18_and_deadlock_free_probes(repo_root, get_app_config, get_app_compose):
+    """[REG-060] Defguard must pin official multi-arch images without 'v' tags (defguard:2.2.1,
+    defguard-proxy:2.2.1, gateway:2.2.0, postgres:18.7-alpine), mount Postgres 18 at /var/lib/postgresql,
+    avoid host ports 80/443/8080 by mapping DEFGUARD_EDGE_PORT (8089) -> 8080, wire DEFGUARD_ADOPT_EDGE
+    and DEFGUARD_ADOPT_GATEWAY dynamically to container names, auto-generate DEFGUARD_DB_PASSWORD via
+    random, and use bash /dev/tcp healthchecks (no curl/wget in debian:13-slim) targeting gRPC 50051/50066
+    instead of gateway /health (55003) which returns 503 before Core adopts it and would deadlock."""
+    cfg = get_app_config("defguard")
+    compose = get_app_compose("defguard")
 
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-060] Expected X.Y.Z tag (no 'v' prefix), got '{version}'"
+    assert cfg.get("port") == 8000
+    assert cfg.get("exposable") is True
 
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["DEFGUARD_DB_PASSWORD"]["type"] == "random"
+    assert fields["DEFGUARD_DB_PASSWORD"]["required"] is True
+    assert fields["DEFGUARD_EDGE_PORT"]["default"] == 8089
+    assert fields["DEFGUARD_EDGE_PORT"]["default"] != get_app_config("termix")["port"]
+    assert fields["DEFGUARD_WG_PORT"]["default"] == 51820
+
+    services = compose["services"]
+    assert set(services.keys()) == {"db", "edge", "defguard-gateway", "core"}
+    assert services["db"]["image"] == "postgres:18.7-alpine"
+    assert services["db"]["volumes"] == ["${APP_DATA_DIR}/data/db:/var/lib/postgresql"]
+    assert services["edge"]["image"] == f"ghcr.io/defguard/defguard-proxy:{version}"
+    assert services["defguard-gateway"]["image"] == "ghcr.io/defguard/gateway:2.2.0"
+    assert services["core"]["image"] == f"ghcr.io/defguard/defguard:{version}"
+
+    for port_str in [str(p) for s in services.values() for p in s.get("ports", [])]:
+        host_port = port_str.split(":")[0]
+        assert host_port not in {"80", "443", "8080"}, f"[REG-060] Conflicting host port binding: {port_str}"
+
+    core = services["core"]
+    assert core["environment"]["DEFGUARD_DB_HOST"] == "${DB_CONTAINER_NAME:-defguard-db}"
+    assert core["environment"]["DEFGUARD_ADOPT_EDGE"] == "${EDGE_CONTAINER_NAME:-defguard-edge}:50051"
+    assert core["environment"]["DEFGUARD_ADOPT_GATEWAY"] == "${GATEWAY_CONTAINER_NAME:-defguard-gateway}:50066"
+    assert core["depends_on"] == {
+        "db": {"condition": "service_healthy"},
+        "edge": {"condition": "service_healthy"},
+        "defguard-gateway": {"condition": "service_healthy"},
+    }
+
+    gw_hc = " ".join(services["defguard-gateway"]["healthcheck"]["test"])
+    assert "50066" in gw_hc and "55003" not in gw_hc
+    edge_hc = " ".join(services["edge"]["healthcheck"]["test"])
+    assert "50051" in edge_hc
+    core_hc = " ".join(core["healthcheck"]["test"])
+    assert "/api/v1/health" in core_hc and "$$status" in core_hc
+    for hc in (gw_hc, edge_hc, core_hc):
+        assert "/dev/tcp/" in hc
+        assert "curl" not in hc and "wget" not in hc
+
+    assert not (repo_root / "packages" / "defguard").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-defguard.yml").exists()
 
 

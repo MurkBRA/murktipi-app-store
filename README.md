@@ -151,6 +151,12 @@ Console web e servidor de configuração self-hosted para redes VPN mesh descent
 - **Console Web & API Same-Origin:** Expõe o painel e a API REST na porta `11211` (`${APP_PORT}:11211`, `exposable: true`) sem `--api-host` fixo (servindo `/api_meta.js` same-origin em IPs locais e atrás de proxy reverso HTTPS) e servidor de configuração na porta `22020` (UDP e TCP, suportando `udp`, `tcp` e `ws`).
 - **Runtime Endurecido & Gateway Opcional:** Executa com filesystem `read_only: true`, `no-new-privileges:true`, `tmpfs` em `/tmp`, persistência SQLite em `${APP_DATA_DIR}/data:/data` (`/data/et.db`), healthcheck em `/api_meta.js` e modo Gateway central opcional via `EASYTIER_GATEWAY_PEER_URL` (sem exigir `NET_ADMIN` nem `/dev/net/tun`).
 
+### 20. [Defguard](apps/defguard)
+Plataforma open-source de acesso **Zero-Trust** e VPN **WireGuard** com MFA (TOTP, FIDO2/WebAuthn), SSO/OIDC e verificação de postura de dispositivo (**Defguard** `ghcr.io/defguard/defguard:2.2.1` + `ghcr.io/defguard/defguard-proxy:2.2.1` + `ghcr.io/defguard/gateway:2.2.0` + `postgres:18.7-alpine`, imagens oficiais `amd64`/`arm64`).
+
+- **Auto-Adoção & Banco PostgreSQL 18:** Configura `DEFGUARD_DB_PASSWORD` aleatório (`type: "random"`), monta o PostgreSQL 18 em `/var/lib/postgresql` e aponta `DEFGUARD_ADOPT_EDGE`/`DEFGUARD_ADOPT_GATEWAY` dinamicamente para os nomes de container do Edge e Gateway durante o wizard inicial.
+- **Portas & Healthchecks Compatíveis com Runtipi:** Expõe o Core na porta `8000` (`${APP_PORT}:8000`), mapeia o Edge/Proxy para `8089` (`${DEFGUARD_EDGE_PORT:-8089}:8080`, evitando conflito com Termix na `8080` e proxy reverso na `80`/`443`), WireGuard em `51820/udp`, e usa sondas `/dev/tcp` em `50051`/`50066` e `/api/v1/health` na `8000` (sem `curl`/`wget` e sem deadlock no `/health` `55003` do Gateway).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -197,7 +203,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_nebula.py`: Testes específicos do Nebula (imagem oficial distroless `nebulaoss/nebula:1.12.0`, porta UDP `4242 -> 4242/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `read_only: true`, `no-new-privileges`, `tmpfs` `/var/run/nebula:mode=0755,uid=0,gid=0`, healthcheck nativo `nebula ctl`, snippet YAML validado e `logo.jpg`).
 - `tests/test_zrok.py`: Testes específicos do zrok (stack oficial `openziti/zrok2:2.0.12` + `ziti-controller`/`ziti-router:2.0.9` + `postgres:16.16-alpine` + `rabbitmq:3.13-management-alpine` autenticado, portas `18080` / `8088 -> 8080` / `1280` / `3022`, validação YAML de `ctrl.yaml` e `frontend.yaml`, wrapper SAN + `fd 3` + `setpriv` `2171`, segredos `random` e `logo.jpg`).
 - `tests/test_easytier.py`: Testes específicos do EasyTier (imagem oficial `easytier/easytier:v2.7.1` executando `easytier-web-embed`, portas `11211` e `22020/udp` + `22020/tcp`, `read_only: true` + `no-new-privileges` + `tmpfs: [/tmp]`, guardas de flags `clap` v4 e `EASYTIER_GATEWAY_PEER_URL` com escape `$$`, healthcheck `/api_meta.js`, documentação dos campos e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-059`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_defguard.py`: Testes específicos do Defguard (stack oficial `defguard:2.2.1`, `defguard-proxy:2.2.1`, `gateway:2.2.0` e `postgres:18.7-alpine` em `/var/lib/postgresql`, portas `8000` / `8089 -> 8080` / `51820/udp`, auto-adoção dinâmica `DEFGUARD_ADOPT_EDGE`/`DEFGUARD_ADOPT_GATEWAY`, senha aleatória `DEFGUARD_DB_PASSWORD`, healthchecks `/dev/tcp` sem deadlock e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-060`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

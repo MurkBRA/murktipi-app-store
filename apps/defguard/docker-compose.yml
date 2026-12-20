@@ -1,0 +1,112 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    container_name: "${DB_CONTAINER_NAME:-defguard-db}"
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ}"
+      POSTGRES_DB: defguard
+      POSTGRES_USER: defguard
+      POSTGRES_PASSWORD: "${DEFGUARD_DB_PASSWORD}"
+    volumes:
+      - ${APP_DATA_DIR}/data/db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U defguard -d defguard"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - tipi_main_network
+
+  edge:
+    image: ghcr.io/defguard/defguard-proxy:2.2.1
+    container_name: "${EDGE_CONTAINER_NAME:-defguard-edge}"
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ}"
+      DEFGUARD_PROXY_LOG_LEVEL: "${DEFGUARD_LOG_LEVEL:-info}"
+    volumes:
+      - ${APP_DATA_DIR}/data/certs/edge:/etc/defguard/certs
+    ports:
+      - "${DEFGUARD_EDGE_PORT:-8089}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/50051'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - tipi_main_network
+
+  defguard-gateway:
+    image: ghcr.io/defguard/gateway:2.2.0
+    container_name: "${GATEWAY_CONTAINER_NAME:-defguard-gateway}"
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    environment:
+      TZ: "${TZ}"
+      DEFGUARD_LOG_LEVEL: "${DEFGUARD_LOG_LEVEL:-info}"
+      DEFGUARD_STATS_PERIOD: "10"
+      HEALTH_PORT: "55003"
+      DEFGUARD_MASQUERADE: "${DEFGUARD_MASQUERADE:-true}"
+    volumes:
+      - ${APP_DATA_DIR}/data/certs/gateway:/etc/defguard/certs
+    ports:
+      - "${DEFGUARD_WG_PORT:-51820}:51820/udp"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/50066'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - tipi_main_network
+
+  core:
+    image: ghcr.io/defguard/defguard:2.2.1
+    container_name: "${CONTAINER_NAME:-defguard}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      edge:
+        condition: service_healthy
+      defguard-gateway:
+        condition: service_healthy
+    environment:
+      TZ: "${TZ}"
+      DEFGUARD_DB_HOST: "${DB_CONTAINER_NAME:-defguard-db}"
+      DEFGUARD_DB_PORT: "5432"
+      DEFGUARD_DB_NAME: defguard
+      DEFGUARD_DB_USER: defguard
+      DEFGUARD_DB_PASSWORD: "${DEFGUARD_DB_PASSWORD}"
+      DEFGUARD_HTTP_PORT: "8000"
+      DEFGUARD_GRPC_PORT: "50055"
+      DEFGUARD_ADOPT_EDGE: "${EDGE_CONTAINER_NAME:-defguard-edge}:50051"
+      DEFGUARD_ADOPT_GATEWAY: "${GATEWAY_CONTAINER_NAME:-defguard-gateway}:50066"
+      DEFGUARD_COOKIE_INSECURE: "${DEFGUARD_COOKIE_INSECURE:-false}"
+      DEFGUARD_LOG_LEVEL: "${DEFGUARD_LOG_LEVEL:-info}"
+    ports:
+      - "${APP_PORT}:8000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'bash -c ''exec 3<>/dev/tcp/127.0.0.1/8000 && printf "GET /api/v1/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3 && IFS= read -r status <&3 && case "$$status" in *" 200 "*) exit 0;; *) exit 1;; esac'''
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    x-runtipi:
+      is_main: true
+      internal_port: 8000
+    networks:
+      - tipi_main_network
+
+networks:
+  tipi_main_network:
+    external: true
