@@ -1,0 +1,100 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "headscale",
+  "name": "Headscale",
+  "port": 8085,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Self-hosted, open-source implementation of the Tailscale control server running the official headscale/headscale:v0.29.8 container with persistent SQLite storage, Noise protocol key management, MagicDNS, and built-in health checks.",
+  "short_desc": "Self-hosted Tailscale control server",
+  "author": "Juan Font",
+  "tipi_version": 1,
+  "version": "v0.29.8",
+  "source": "https://github.com/juanfont/headscale",
+  "website": "https://headscale.net",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "HEADSCALE_SERVER_URL",
+      "hint": "Public URL that Tailscale clients use to reach this Headscale server. Must start with http:// or https:// and must not match or be a subdomain of HEADSCALE_DNS_BASE_DOMAIN.",
+      "placeholder": "https://headscale.yourdomain.com",
+      "regex": "^https?://.+$",
+      "pattern_error": "Must start with http:// or https://.",
+      "env_variable": "HEADSCALE_SERVER_URL",
+      "default": "http://127.0.0.1:8085",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "HEADSCALE_DNS_BASE_DOMAIN",
+      "hint": "MagicDNS base domain assigned to tailnet hostnames (without trailing dot). Must differ from the HEADSCALE_SERVER_URL domain. Defaults to tailnet.internal.",
+      "placeholder": "tailnet.internal",
+      "env_variable": "HEADSCALE_DNS_BASE_DOMAIN",
+      "default": "tailnet.internal",
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "HEADSCALE_DNS_MAGIC_DNS",
+      "hint": "Enable MagicDNS hostname resolution across nodes in your tailnet. Defaults to true.",
+      "env_variable": "HEADSCALE_DNS_MAGIC_DNS",
+      "default": true,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "HEADSCALE_DNS_NAMESERVERS_GLOBAL",
+      "hint": "Space-separated DNS resolver IPs or DoH URLs distributed to Tailscale clients. Defaults to 1.1.1.1 1.0.0.1.",
+      "placeholder": "1.1.1.1 1.0.0.1",
+      "env_variable": "HEADSCALE_DNS_NAMESERVERS_GLOBAL",
+      "default": "1.1.1.1 1.0.0.1",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "HEADSCALE_DERP_URLS",
+      "hint": "Space-separated DERP map JSON URLs for NAT traversal relays. Defaults to Tailscale's public DERP map.",
+      "placeholder": "https://controlplane.tailscale.com/derpmap/default",
+      "env_variable": "HEADSCALE_DERP_URLS",
+      "default": "https://controlplane.tailscale.com/derpmap/default",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "HEADSCALE_TRUSTED_PROXIES",
+      "hint": "Space-separated reverse proxy CIDRs whose forwarding headers should be trusted (such as 127.0.0.1/32 10.0.0.0/8). Leave blank to ignore forwarded headers.",
+      "placeholder": "10.0.0.0/8 172.16.0.0/12",
+      "env_variable": "HEADSCALE_TRUSTED_PROXIES",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "HEADSCALE_LOG_LEVEL",
+      "hint": "Server logging verbosity. Defaults to info.",
+      "env_variable": "HEADSCALE_LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" },
+        { "label": "trace", "value": "trace" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: headscale (if left blank, falls back to headscale).",
+      "placeholder": "headscale",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "headscale",
+      "required": false
+    }
+  ]
+}

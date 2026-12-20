@@ -109,6 +109,12 @@ Servidor CDP stealth para **Playwright**, **Node-RED** e **n8n** (`ghcr.io/murkb
 - **Proxy CDP Flexível & Autenticação:** Suporta descoberta padrão (`/json/version`, `/json/list`), WebSocket direto em `/` ou `/<WS_TOKEN>`, autenticação opcional `WS_TOKEN` via `Authorization: Bearer`, `?token=` ou `/<token>`, dashboard HTML em `/` e `/health`, além de auto-recuperação do processo Chromium.
 - **Runtime Enxuto & Configurável (`amd64`/`arm64`):** Executa sob UID/GID não-root `65532` com perfil persistente `/config/profile`, display virtual `Xvfb` (`HEADLESS=virtual` ou `true`), suporte a proxy autenticado (`PROXY_SERVER`), `LOCALE`, `USER_AGENT`, `AD_BLOCK`, `BLOCK_IMAGES`, `DISABLE_CSP` e `SHM_SIZE` (`1gb`).
 
+### 13. 🔗 [Headscale](apps/headscale)
+Servidor de controle open-source e self-hosted compatível com **Tailscale** (`headscale/headscale:v0.29.8`, imagem oficial multi-arch `amd64`/`arm64`), permitindo criar sua própria rede mesh WireGuard privada sob seu domínio sem depender do control plane da Tailscale Inc.
+
+- **Inicialização Zero-Config + Suporte a `config.yaml`:** Sobe imediatamente via variáveis `HEADSCALE_*` com SQLite embutido, geração automática da chave Noise, prefixos padrão CGNAT/ULA, MagicDNS (`tailnet.internal`), DNS global (`1.1.1.1 1.0.0.1`) e mapa DERP oficial da Tailscale — mantendo `${APP_DATA_DIR}/data/config:/etc/headscale:ro` disponível para `policy.hujson` ou configurações avançadas.
+- **Porta Ajustada & Runtime Endurecido:** Expõe `${APP_PORT}:8080` na porta padrão `8085` (evitando conflito com o Termix na porta `8080`), filesystem `read_only: true`, `tmpfs` em `/var/run/headscale`, healthcheck nativo `headscale health` e `HEADSCALE_TRUSTED_PROXIES` pass-through para uso atrás de proxy reverso.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -148,7 +154,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_ngrok.py`: Testes específicos do Ngrok (imagem oficial `ngrok/ngrok:3.39.13-alpine`, container único sem rede IPAM/`depends_on`, mapeamento `4040 -> 4040`, `NGROK_AUTHTOKEN` e `NGROK_URL` obrigatórios, `NGROK_TARGET`/`CONTAINER_NAME` opcionais e `logo.jpg`).
 - `tests/test_termix.py`: Testes específicos do Termix (`ghcr.io/murkbra/termix:26.12.1` em Alpine 3.23 + Node 26 + supervisor Go, container único com remote desktop embutido sem `guacd`, mapeamento `8080 -> 8080`, workflow multi-arch no GHCR, healthcheck e `logo.jpg`).
 - `tests/test_seleniumbase.py`: Testes específicos do SeleniumBase (`ghcr.io/murkbra/seleniumbase:4.60.3`, mapeamento `9225 -> 9225`, pacote `packages/seleniumbase/`, proxy CDP/WS multi-modo, workflow multi-arch com smoke test real do Playwright `connect_over_cdp`, segredos mascarados, healthcheck e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-052`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_headscale.py`: Testes específicos do Headscale (imagem oficial `headscale/headscale:v0.29.8`, mapeamento `8085 -> 8080`, boot zero-config via `HEADSCALE_*`, `read_only: true` + `tmpfs`, `HEADSCALE_TRUSTED_PROXIES` pass-through, healthcheck nativo `headscale health` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-053`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

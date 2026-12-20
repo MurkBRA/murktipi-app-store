@@ -1,0 +1,50 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  headscale:
+    image: headscale/headscale:v0.29.8
+    container_name: "${CONTAINER_NAME:-headscale}"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/run/headscale
+    command: serve
+    ports:
+      - "${APP_PORT}:8080"
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/etc/headscale:ro
+      - ${APP_DATA_DIR}/data/lib:/var/lib/headscale
+    environment:
+      - TZ=${TZ}
+      - HEADSCALE_SERVER_URL=${HEADSCALE_SERVER_URL:-http://127.0.0.1:8085}
+      - HEADSCALE_LISTEN_ADDR=0.0.0.0:8080
+      - HEADSCALE_METRICS_LISTEN_ADDR=127.0.0.1:9090
+      - HEADSCALE_GRPC_LISTEN_ADDR=127.0.0.1:50443
+      - HEADSCALE_NOISE_PRIVATE_KEY_PATH=/var/lib/headscale/noise_private.key
+      - HEADSCALE_DATABASE_TYPE=sqlite
+      - HEADSCALE_DATABASE_SQLITE_PATH=/var/lib/headscale/db.sqlite
+      - HEADSCALE_PREFIXES_V4=100.64.0.0/10
+      - HEADSCALE_PREFIXES_V6=fd7a:115c:a1e0::/48
+      - HEADSCALE_DNS_MAGIC_DNS=${HEADSCALE_DNS_MAGIC_DNS:-true}
+      - HEADSCALE_DNS_BASE_DOMAIN=${HEADSCALE_DNS_BASE_DOMAIN:-tailnet.internal}
+      - HEADSCALE_DNS_OVERRIDE_LOCAL_DNS=true
+      - HEADSCALE_DNS_NAMESERVERS_GLOBAL=${HEADSCALE_DNS_NAMESERVERS_GLOBAL:-1.1.1.1 1.0.0.1}
+      - HEADSCALE_DERP_URLS=${HEADSCALE_DERP_URLS:-https://controlplane.tailscale.com/derpmap/default}
+      - HEADSCALE_LOG_LEVEL=${HEADSCALE_LOG_LEVEL:-info}
+      - HEADSCALE_TRUSTED_PROXIES
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 8080
+
+networks:
+  tipi_main_network:
+    external: true

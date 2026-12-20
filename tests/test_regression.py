@@ -57,6 +57,7 @@ Tracker:
 - REG-050: Mobility Print slim image must avoid Python/supervisord/sudo/wget/updater bloat via digest-pinned 3-stage Debian Trixie build, SHA256-verified PaperCut installer, Go supervisor running mobility-print as non-root UID 65532, CUPS admin password masking, Trivy scan, and Dependabot
 - REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.23 + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
 - REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.23 best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
+- REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
 """
 
 import re
@@ -1476,7 +1477,58 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
     assert "/packages/seleniumbase" in docker_dirs
 
 
+def test_reg_053_headscale_official_pinned_zero_config_and_port_8085(repo_root, get_app_config, get_app_compose):
+    """[REG-053] Headscale must use official pinned headscale/headscale:v0.29.8 matching config.json,
+    map host port 8085 -> 8080 (avoiding Termix port 8080 collision), supply all required HEADSCALE_*
+    bootstrap vars for first-boot startup without config.yaml, keep read_only + tmpfs + healthcheck,
+    and keep HEADSCALE_TRUSTED_PROXIES pass-through."""
+    cfg = get_app_config("headscale")
+    compose = get_app_compose("headscale")
 
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^v\d+\.\d+\.\d+$", version), f"[REG-053] Expected vX.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 8085
+    assert cfg.get("port") != get_app_config("termix")["port"]
 
+    services = compose["services"]
+    assert list(services.keys()) == ["headscale"]
+    hs = services["headscale"]
+    assert hs.get("image") == f"headscale/headscale:{version}"
+    assert hs.get("read_only") is True
+    assert hs.get("tmpfs") == ["/var/run/headscale"]
+    assert hs.get("command") == "serve"
+    assert [str(p) for p in hs.get("ports", [])] == ["${APP_PORT}:8080"]
+    assert hs.get("x-runtipi", {}).get("internal_port") == 8080
+    assert hs.get("healthcheck", {}).get("test") == ["CMD", "headscale", "health"]
+    assert hs.get("networks") == ["tipi_main_network"]
+    assert compose.get("networks") == {"tipi_main_network": {"external": True}}
 
+    env = [str(e) for e in hs.get("environment", [])]
+    env_keys = {e.split("=", 1)[0] for e in env}
+    for required_key in (
+        "HEADSCALE_SERVER_URL",
+        "HEADSCALE_LISTEN_ADDR",
+        "HEADSCALE_NOISE_PRIVATE_KEY_PATH",
+        "HEADSCALE_DATABASE_TYPE",
+        "HEADSCALE_DATABASE_SQLITE_PATH",
+        "HEADSCALE_PREFIXES_V4",
+        "HEADSCALE_PREFIXES_V6",
+        "HEADSCALE_DNS_MAGIC_DNS",
+        "HEADSCALE_DNS_BASE_DOMAIN",
+        "HEADSCALE_DNS_OVERRIDE_LOCAL_DNS",
+        "HEADSCALE_DNS_NAMESERVERS_GLOBAL",
+        "HEADSCALE_DERP_URLS",
+    ):
+        assert required_key in env_keys, f"[REG-053] Missing required bootstrap env {required_key}"
+    assert "HEADSCALE_TRUSTED_PROXIES" in env, "[REG-053] HEADSCALE_TRUSTED_PROXIES must be pass-through"
+    assert "HEADSCALE_DNS_NAMESERVERS_GLOBAL=${HEADSCALE_DNS_NAMESERVERS_GLOBAL:-1.1.1.1 1.0.0.1}" in env
 
+    # Server URL default must not equal or be a subdomain of MagicDNS base_domain (isSafeServerURL check)
+    from urllib.parse import urlparse
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    server_host = urlparse(fields["HEADSCALE_SERVER_URL"]["default"]).hostname or ""
+    base_domain = fields["HEADSCALE_DNS_BASE_DOMAIN"]["default"]
+    assert server_host != base_domain and not server_host.endswith("." + base_domain)
+
+    assert not (repo_root / "packages" / "headscale").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-headscale.yml").exists()
