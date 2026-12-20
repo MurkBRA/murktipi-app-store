@@ -1,0 +1,197 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  ziti-controller:
+    image: openziti/ziti-controller:2.0.9
+    container_name: "${CONTAINER_NAME:-openziti-controller}"
+    restart: unless-stopped
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -o errexit -o nounset -o pipefail
+        chown -R 2171:2171 /ziti-controller
+        exec setpriv --reuid=2171 --regid=2171 --clear-groups env HOME=/ziti-controller /bin/bash -c '
+          set -o errexit -o nounset -o pipefail
+          exec 3>/dev/null
+          source /bootstrap.bash
+          if [ ! -s config.yml ]; then
+            ZITI_AUTO_RENEW_CERTS=true bootstrap config.yml
+          fi
+          _dns_sans="localhost,$$ZITI_INTERNAL_HOSTNAME"
+          _ip_sans="127.0.0.1,::1"
+          if [[ "$$ZITI_CTRL_ADVERTISED_ADDRESS" == *:* || "$$ZITI_CTRL_ADVERTISED_ADDRESS" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$$ ]]; then
+            _ip_sans+=",$$ZITI_CTRL_ADVERTISED_ADDRESS"
+          else
+            _dns_sans+=",$$ZITI_CTRL_ADVERTISED_ADDRESS"
+          fi
+          ziti pki create server \
+            --pki-root "$$ZITI_PKI_ROOT" \
+            --ca-name "$$ZITI_INTERMEDIATE_FILE" \
+            --key-file "$$ZITI_SERVER_FILE" \
+            --server-file "$$ZITI_SERVER_FILE" \
+            --server-name "$$ZITI_CLUSTER_NODE_NAME" \
+            --dns "$$_dns_sans" \
+            --ip "$$_ip_sans" \
+            --allow-overwrite \
+            --spiffe-id "controller/$$ZITI_CLUSTER_NODE_NAME"
+          ziti pki create client \
+            --pki-root "$$ZITI_PKI_ROOT" \
+            --ca-name "$$ZITI_INTERMEDIATE_FILE" \
+            --key-file "$$ZITI_SERVER_FILE" \
+            --client-file "$$ZITI_CLIENT_FILE" \
+            --client-name "$$ZITI_CLUSTER_NODE_NAME" \
+            --allow-overwrite \
+            --spiffe-id "controller/$$ZITI_CLUSTER_NODE_NAME"
+          export ZITI_AUTO_RENEW_CERTS=false
+          exec /entrypoint.bash run config.yml
+        '
+    environment:
+      TZ: "${TZ}"
+      ZITI_BOOTSTRAP: "true"
+      ZITI_BOOTSTRAP_CLUSTER: "true"
+      ZITI_BOOTSTRAP_CONSOLE: "true"
+      ZITI_CTRL_ADVERTISED_ADDRESS: "${ZITI_CTRL_ADVERTISED_ADDRESS}"
+      ZITI_CTRL_ADVERTISED_PORT: "${APP_PORT}"
+      ZITI_INTERNAL_HOSTNAME: "${CONTAINER_NAME:-openziti-controller}"
+      ZITI_USER: admin
+      ZITI_PWD: "${ZITI_PWD}"
+      ZITI_CLUSTER_TRUST_DOMAIN: "${ZITI_CLUSTER_TRUST_DOMAIN:-ziti}"
+      ZITI_CLUSTER_NODE_NAME: "${ZITI_CLUSTER_NODE_NAME:-ziti-ctrl}"
+      PFXLOG_NO_JSON: "true"
+    volumes:
+      - ${APP_DATA_DIR}/data/ziti-controller:/ziti-controller
+    ports:
+      - "${APP_PORT}:${APP_PORT}"
+    healthcheck:
+      test: ["CMD", "ziti", "agent", "stats"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 1280
+
+  ziti-router-init:
+    image: openziti/ziti-controller:2.0.9
+    container_name: "${ROUTER_INIT_CONTAINER_NAME:-openziti-router-init}"
+    restart: "no"
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -o errexit -o nounset -o pipefail
+
+        retry() {
+          local max="$$1" delay="$$2" desc="$$3"
+          shift 3
+          local n=1
+          while true; do
+            if "$$@"; then return 0; fi
+            if (( n >= max )); then
+              echo "ERROR: $$desc failed after $$max attempts" >&2
+              exit 1
+            fi
+            echo "WARN: $$desc failed (attempt $$n/$$max), retrying in $$delay s..."
+            sleep "$$delay"
+            (( n++ ))
+          done
+        }
+
+        JWT_FILE="/ziti-router/$$ZITI_ROUTER_NAME.jwt"
+        ZITI_ENDPOINT="https://$$ZITI_CTRL_HOST:$$ZITI_CTRL_PORT"
+
+        echo "INFO: logging into Ziti controller at $$ZITI_ENDPOINT..."
+        retry 60 5 "Ziti controller login" \
+          ziti edge login "$$ZITI_ENDPOINT" \
+            --username "$$ZITI_USER" \
+            --password "$$ZITI_PWD" \
+            --yes
+
+        if [ -s "/ziti-router/$$ZITI_ROUTER_NAME.cert" ] || [ -f "/ziti-router/$$ZITI_ROUTER_NAME.cert.pem" ] || [ -f "/ziti-router/certs/cert.pem" ]; then
+          echo "INFO: router identity already exists, ensuring ownership"
+          chown -R 2171:2171 /ziti-router
+          exit 0
+        fi
+
+        _create_router() {
+          if ziti edge list edge-routers "name=\"$$ZITI_ROUTER_NAME\"" 2>/dev/null | grep -Fq "| $$ZITI_ROUTER_NAME "; then
+            echo "INFO: edge router '$$ZITI_ROUTER_NAME' already exists"
+            return 0
+          fi
+          echo "INFO: creating edge router '$$ZITI_ROUTER_NAME'..."
+          ziti edge create edge-router "$$ZITI_ROUTER_NAME" \
+            --jwt-output-file "$$JWT_FILE" \
+            --tunneler-enabled
+          echo "INFO: edge router created, JWT saved to $$JWT_FILE"
+        }
+
+        retry 5 3 "create edge router" _create_router
+        chown -R 2171:2171 /ziti-router
+    environment:
+      TZ: "${TZ}"
+      ZITI_CTRL_HOST: "${CONTAINER_NAME:-openziti-controller}"
+      ZITI_CTRL_PORT: "${APP_PORT}"
+      ZITI_USER: admin
+      ZITI_PWD: "${ZITI_PWD}"
+      ZITI_ROUTER_NAME: "${ZITI_ROUTER_NAME:-ziti-router}"
+    depends_on:
+      ziti-controller:
+        condition: service_healthy
+    volumes:
+      - ${APP_DATA_DIR}/data/ziti-router:/ziti-router
+    networks:
+      - tipi_main_network
+
+  ziti-router:
+    image: openziti/ziti-router:2.0.9
+    container_name: "${ROUTER_CONTAINER_NAME:-openziti-router}"
+    restart: unless-stopped
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -o errexit -o nounset -o pipefail
+        if [[ "$$ZITI_ROUTER_ADVERTISED_ADDRESS" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$$ ]]; then
+          export ZITI_ROUTER_IP_OVERRIDE="$$ZITI_ROUTER_ADVERTISED_ADDRESS"
+        fi
+        exec /entrypoint.bash run config.yml
+    environment:
+      TZ: "${TZ}"
+      ZITI_BOOTSTRAP: "true"
+      ZITI_BOOTSTRAP_ENROLLMENT: "true"
+      ZITI_BOOTSTRAP_CONFIG: "true"
+      ZITI_AUTO_RENEW_CERTS: "true"
+      ZITI_CTRL_ADVERTISED_ADDRESS: "${ZITI_CTRL_ADVERTISED_ADDRESS}"
+      ZITI_CTRL_ADVERTISED_PORT: "${APP_PORT}"
+      ZITI_ROUTER_ADVERTISED_ADDRESS: "${ZITI_ROUTER_ADVERTISED_ADDRESS}"
+      ZITI_ROUTER_PORT: "${ZITI_ROUTER_PORT:-3022}"
+      ZITI_ROUTER_NAME: "${ZITI_ROUTER_NAME:-ziti-router}"
+      ZITI_ROUTER_MODE: "${ZITI_ROUTER_MODE:-host}"
+      ZITI_ENROLL_TOKEN: "/ziti-router/${ZITI_ROUTER_NAME:-ziti-router}.jwt"
+      PFXLOG_NO_JSON: "true"
+    depends_on:
+      ziti-router-init:
+        condition: service_completed_successfully
+    volumes:
+      - ${APP_DATA_DIR}/data/ziti-router:/ziti-router
+    ports:
+      - "${ZITI_ROUTER_PORT:-3022}:${ZITI_ROUTER_PORT:-3022}"
+    healthcheck:
+      test: ["CMD", "ziti", "agent", "stats"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - tipi_main_network
+
+networks:
+  tipi_main_network:
+    external: true

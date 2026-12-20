@@ -1932,3 +1932,60 @@ def test_reg_060_defguard_official_stack_postgres18_and_deadlock_free_probes(rep
     assert not (repo_root / ".github" / "workflows" / "docker-defguard.yml").exists()
 
 
+def test_reg_061_openziti_official_stack_ip_san_and_double_dollar_escaping(repo_root, get_app_config, get_app_compose):
+    """[REG-061] openziti must run official pinned openziti/ziti-controller:2.0.9 (with built-in ZAC)
+    and openziti/ziti-router:2.0.9 on port 1280 with exposable: false (native TLS/mTLS + ALPN),
+    bind/advertise APP_PORT consistently, classify IPv4/FQDN SANs for both controller and router
+    (via ZITI_ROUTER_IP_OVERRIDE), check .cert on router-init with exact list matching, escape
+    every shell variable as $$ in entrypoint scripts, and auto-generate ZITI_PWD via random."""
+    cfg = get_app_config("openziti")
+    compose = get_app_compose("openziti")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-061] Expected X.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 1280
+    assert cfg.get("exposable") is False
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["ZITI_CTRL_ADVERTISED_ADDRESS"]["required"] is True
+    assert fields["ZITI_ROUTER_ADVERTISED_ADDRESS"]["required"] is True
+    assert fields["ZITI_PWD"]["type"] == "random"
+    assert fields["ZITI_ROUTER_PORT"]["default"] == 3022
+    assert fields["ZITI_ROUTER_MODE"]["default"] == "host"
+
+    services = compose["services"]
+    assert set(services.keys()) == {"ziti-controller", "ziti-router-init", "ziti-router"}
+    assert services["ziti-controller"]["image"] == f"openziti/ziti-controller:{version}"
+    assert services["ziti-router-init"]["image"] == f"openziti/ziti-controller:{version}"
+    assert services["ziti-router"]["image"] == f"openziti/ziti-router:{version}"
+
+    ctrl = services["ziti-controller"]
+    assert ctrl["x-runtipi"] == {"is_main": True, "internal_port": 1280}
+    assert [str(p) for p in ctrl["ports"]] == ["${APP_PORT}:${APP_PORT}"]
+    assert ctrl["environment"]["ZITI_BOOTSTRAP_CONSOLE"] == "true"
+    assert ctrl["environment"]["ZITI_CTRL_ADVERTISED_PORT"] == "${APP_PORT}"
+    ctrl_script = ctrl["entrypoint"][2]
+    assert "exec 3>/dev/null" in ctrl_script
+    assert "setpriv --reuid=2171 --regid=2171 --clear-groups" in ctrl_script
+    assert '_dns_sans="localhost,$$ZITI_INTERNAL_HOSTNAME"' in ctrl_script
+    assert '_ip_sans+=",$$ZITI_CTRL_ADVERTISED_ADDRESS"' in ctrl_script
+    assert "ziti pki create client" in ctrl_script
+
+    ri_script = services["ziti-router-init"]["entrypoint"][2]
+    assert "/ziti-router/$$ZITI_ROUTER_NAME.cert" in ri_script
+    assert 'grep -Fq "| $$ZITI_ROUTER_NAME "' in ri_script
+    assert ri_script.count("chown -R 2171:2171 /ziti-router") == 2
+
+    rt = services["ziti-router"]
+    assert rt["environment"]["ZITI_ENROLL_TOKEN"] == "/ziti-router/${ZITI_ROUTER_NAME:-ziti-router}.jwt"
+    rt_script = rt["entrypoint"][2]
+    assert 'export ZITI_ROUTER_IP_OVERRIDE="$$ZITI_ROUTER_ADVERTISED_ADDRESS"' in rt_script
+
+    for svc_name in ("ziti-controller", "ziti-router-init", "ziti-router"):
+        unescaped = re.findall(r"(?<!\$)\$(?!\$)", services[svc_name]["entrypoint"][2])
+        assert not unescaped, f"[REG-061] Unescaped single '$' in {svc_name} entrypoint"
+
+    assert not (repo_root / "packages" / "openziti").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-openziti.yml").exists()
+
+

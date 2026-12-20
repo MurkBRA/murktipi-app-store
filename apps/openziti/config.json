@@ -1,0 +1,135 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "openziti",
+  "name": "OpenZiti",
+  "port": 1280,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Self-hosted zero-trust overlay networking platform (OpenZiti v2.0.9). Bundles the official openziti/ziti-controller (with the built-in Ziti Admin Console at /zac/) and openziti/ziti-router multi-arch images with automated PKI bootstrap, edge router enrollment, auto-generated admin password, and IPv4/FQDN SAN handling on port 1280 and router port 3022.",
+  "short_desc": "Self-hosted zero-trust overlay networking platform",
+  "author": "OpenZiti / NetFoundry",
+  "tipi_version": 1,
+  "version": "2.0.9",
+  "source": "https://github.com/openziti/ziti",
+  "website": "https://openziti.io",
+  "exposable": false,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "ZITI_CTRL_ADVERTISED_ADDRESS",
+      "hint": "Permanent FQDN or IPv4 address clients and routers use to reach the OpenZiti controller (without protocol or port).",
+      "placeholder": "ziti.yourdomain.com",
+      "regex": "^(?:(?!\\d+(?:\\.\\d+)*$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+|(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3})$",
+      "pattern_error": "Enter a valid FQDN or IPv4 address without protocol, port, wildcard, or trailing dot.",
+      "env_variable": "ZITI_CTRL_ADVERTISED_ADDRESS",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "ZITI_ROUTER_ADVERTISED_ADDRESS",
+      "hint": "Permanent FQDN or IPv4 address clients use to reach the OpenZiti edge router (without protocol or port).",
+      "placeholder": "router.yourdomain.com",
+      "regex": "^(?:(?!\\d+(?:\\.\\d+)*$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+|(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3})$",
+      "pattern_error": "Enter a valid FQDN or IPv4 address without protocol, port, wildcard, or trailing dot.",
+      "env_variable": "ZITI_ROUTER_ADVERTISED_ADDRESS",
+      "required": true
+    },
+    {
+      "type": "random",
+      "label": "ZITI_PWD",
+      "hint": "Password for the default OpenZiti controller admin user. Auto-generated on install.",
+      "min": 24,
+      "env_variable": "ZITI_PWD",
+      "required": true
+    },
+    {
+      "type": "number",
+      "label": "ZITI_ROUTER_PORT",
+      "hint": "TCP port exposed for the OpenZiti edge router data plane and router links. Defaults to 3022.",
+      "placeholder": "3022",
+      "env_variable": "ZITI_ROUTER_PORT",
+      "default": 3022,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ZITI_ROUTER_NAME",
+      "hint": "Name of the auto-enrolled edge router identity. Defaults to ziti-router.",
+      "placeholder": "ziti-router",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+      "pattern_error": "Must start with a letter or number and contain only letters, numbers, '_' or '-'.",
+      "env_variable": "ZITI_ROUTER_NAME",
+      "default": "ziti-router",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ZITI_ROUTER_MODE",
+      "hint": "Tunneler mode for the bundled edge router. Default: host (requires no extra container privileges).",
+      "env_variable": "ZITI_ROUTER_MODE",
+      "default": "host",
+      "required": false,
+      "options": [
+        { "label": "Host (Default)", "value": "host" },
+        { "label": "None (Relay only)", "value": "none" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "ZITI_CLUSTER_TRUST_DOMAIN",
+      "hint": "SPIFFE trust domain shared across the OpenZiti cluster PKI. Defaults to ziti.",
+      "placeholder": "ziti",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9.-]*$",
+      "pattern_error": "Must start with a letter or number and contain only letters, numbers, '.' or '-'.",
+      "env_variable": "ZITI_CLUSTER_TRUST_DOMAIN",
+      "default": "ziti",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ZITI_CLUSTER_NODE_NAME",
+      "hint": "Unique node name for the initial OpenZiti controller cluster member. Defaults to ziti-ctrl.",
+      "placeholder": "ziti-ctrl",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+      "pattern_error": "Must start with a letter or number and contain only letters, numbers, '_' or '-'.",
+      "env_variable": "ZITI_CLUSTER_NODE_NAME",
+      "default": "ziti-ctrl",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name for the OpenZiti controller. Default: openziti-controller (if left blank, falls back to openziti-controller).",
+      "placeholder": "openziti-controller",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "openziti-controller",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "router_init_container_name",
+      "hint": "Custom Docker container name for the one-shot edge router enrollment job. Default: openziti-router-init (if left blank, falls back to openziti-router-init).",
+      "placeholder": "openziti-router-init",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "ROUTER_INIT_CONTAINER_NAME",
+      "default": "openziti-router-init",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "router_container_name",
+      "hint": "Custom Docker container name for the OpenZiti edge router. Default: openziti-router (if left blank, falls back to openziti-router).",
+      "placeholder": "openziti-router",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "ROUTER_CONTAINER_NAME",
+      "default": "openziti-router",
+      "required": false
+    }
+  ]
+}

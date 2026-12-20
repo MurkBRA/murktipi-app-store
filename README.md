@@ -157,6 +157,12 @@ Plataforma open-source de acesso **Zero-Trust** e VPN **WireGuard** com MFA (TOT
 - **Auto-Adoção & Banco PostgreSQL 18:** Configura `DEFGUARD_DB_PASSWORD` aleatório (`type: "random"`), monta o PostgreSQL 18 em `/var/lib/postgresql` e aponta `DEFGUARD_ADOPT_EDGE`/`DEFGUARD_ADOPT_GATEWAY` dinamicamente para os nomes de container do Edge e Gateway durante o wizard inicial.
 - **Portas & Healthchecks Compatíveis com Runtipi:** Expõe o Core na porta `8000` (`${APP_PORT}:8000`), mapeia o Edge/Proxy para `8089` (`${DEFGUARD_EDGE_PORT:-8089}:8080`, evitando conflito com Termix na `8080` e proxy reverso na `80`/`443`), WireGuard em `51820/udp`, e usa sondas `/dev/tcp` em `50051`/`50066` e `/api/v1/health` na `8000` (sem `curl`/`wget` e sem deadlock no `/health` `55003` do Gateway).
 
+### 21. [OpenZiti](apps/openziti)
+Plataforma open-source de rede overlay **Zero-Trust** (**OpenZiti** `openziti/ziti-controller:2.0.9` + `openziti/ziti-router:2.0.9`, imagens oficiais `amd64`/`arm64`) com **Ziti Admin Console (ZAC)** embutido em `/zac/`.
+
+- **Provisionamento Automático & SANs FQDN/IPv4:** Gera `ZITI_PWD` automaticamente (`type: "random"`), inicializa a PKI do cluster com `fd 3` e `setpriv` (`2171:2171`), classifica automaticamente endereços IPv4/FQDN em `--ip`/`--dns` (incluindo `ZITI_ROUTER_IP_OVERRIDE` no router e `ZITI_INTERNAL_HOSTNAME` no controller), renova certificados `server` e `client` no restart e cria/matricula o edge router automaticamente.
+- **Portas & TLS Nativo:** Expõe controller/ZAC na porta `1280` (`${APP_PORT}:${APP_PORT}`, `exposable: false` devido ao TLS/mTLS + ALPN nativo) e edge router em `3022` (`${ZITI_ROUTER_PORT:-3022}:${ZITI_ROUTER_PORT:-3022}`), permitindo coexistir com o **zrok** ao ajustar `APP_PORT` e `ZITI_ROUTER_PORT`.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -204,7 +210,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_zrok.py`: Testes específicos do zrok (stack oficial `openziti/zrok2:2.0.12` + `ziti-controller`/`ziti-router:2.0.9` + `postgres:16.16-alpine` + `rabbitmq:3.13-management-alpine` autenticado, portas `18080` / `8088 -> 8080` / `1280` / `3022`, validação YAML de `ctrl.yaml` e `frontend.yaml`, wrapper SAN + `fd 3` + `setpriv` `2171`, segredos `random` e `logo.jpg`).
 - `tests/test_easytier.py`: Testes específicos do EasyTier (imagem oficial `easytier/easytier:v2.7.1` executando `easytier-web-embed`, portas `11211` e `22020/udp` + `22020/tcp`, `read_only: true` + `no-new-privileges` + `tmpfs: [/tmp]`, guardas de flags `clap` v4 e `EASYTIER_GATEWAY_PEER_URL` com escape `$$`, healthcheck `/api_meta.js`, documentação dos campos e `logo.jpg`).
 - `tests/test_defguard.py`: Testes específicos do Defguard (stack oficial `defguard:2.2.1`, `defguard-proxy:2.2.1`, `gateway:2.2.0` e `postgres:18.7-alpine` em `/var/lib/postgresql`, portas `8000` / `8089 -> 8080` / `51820/udp`, auto-adoção dinâmica `DEFGUARD_ADOPT_EDGE`/`DEFGUARD_ADOPT_GATEWAY`, senha aleatória `DEFGUARD_DB_PASSWORD`, healthchecks `/dev/tcp` sem deadlock e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-060`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_openziti.py`: Testes específicos do OpenZiti (stack oficial `openziti/ziti-controller:2.0.9` + `openziti/ziti-router:2.0.9` com ZAC embutido em `/zac/`, porta `1280` com `exposable: false` e `ZITI_ROUTER_PORT` `3022`, regex FQDN/IPv4, SANs dinâmicos + `ZITI_ROUTER_IP_OVERRIDE`, detecção `.cert` + match exato no `router-init`, escape `$$` nos entrypoints, senha `random` `ZITI_PWD` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-061`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---
