@@ -115,6 +115,12 @@ Servidor de controle open-source e self-hosted compatível com **Tailscale** (`h
 - **Inicialização Zero-Config + Suporte a `config.yaml`:** Sobe imediatamente via variáveis `HEADSCALE_*` com SQLite embutido, geração automática da chave Noise, prefixos padrão CGNAT/ULA, MagicDNS (`tailnet.internal`), DNS global (`1.1.1.1 1.0.0.1`) e mapa DERP oficial da Tailscale — mantendo `${APP_DATA_DIR}/data/config:/etc/headscale:ro` disponível para `policy.hujson` ou configurações avançadas.
 - **Porta Ajustada & Runtime Endurecido:** Expõe `${APP_PORT}:8080` na porta padrão `8085` (evitando conflito com o Termix na porta `8080`), filesystem `read_only: true`, `tmpfs` em `/var/run/headscale`, healthcheck nativo `headscale health` e `HEADSCALE_TRUSTED_PROXIES` pass-through para uso atrás de proxy reverso.
 
+### 14. 🦎 [Pangolin](apps/pangolin)
+Dashboard de proxy reverso com identidade e controle de acesso (**Pangolin** `fosrl/pangolin:1.28.3` + `traefik:v3.7.23`, imagens oficiais `amd64`/`arm64`) em **modo local** compatível com Runtipi (sem Gerbil, sem `network_mode` e sem ocupar as portas `80`/`443` do host).
+
+- **Roteamento Unificado na Porta `8086`:** O Traefik integrado expõe `${APP_PORT}:80` e divide automaticamente `/api/v1` (e WebSockets) para `pangolin:3000` e o frontend Next.js para `pangolin:3002`, além de consultar `http://<container_name>:3001/api/v1/traefik-config` com o plugin `badger` (`v1.7.0`).
+- **Bootstrap Automático:** Gera `/app/config/config.yml`, `/etc/traefik/traefik_config.yml` e `/etc/traefik/dynamic_config.yml` no primeiro boot (preservando edições posteriores), com `SERVER_SECRET` gerado automaticamente pelo Runtipi (`type: "random"`), `disable_basic_wireguard_sites: true` e persistência SQLite em `${APP_DATA_DIR}/data/config`.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -155,7 +161,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_termix.py`: Testes específicos do Termix (`ghcr.io/murkbra/termix:26.12.1` em Alpine 3.23 + Node 26 + supervisor Go, container único com remote desktop embutido sem `guacd`, mapeamento `8080 -> 8080`, workflow multi-arch no GHCR, healthcheck e `logo.jpg`).
 - `tests/test_seleniumbase.py`: Testes específicos do SeleniumBase (`ghcr.io/murkbra/seleniumbase:4.60.3`, mapeamento `9225 -> 9225`, pacote `packages/seleniumbase/`, proxy CDP/WS multi-modo, workflow multi-arch com smoke test real do Playwright `connect_over_cdp`, segredos mascarados, healthcheck e `logo.jpg`).
 - `tests/test_headscale.py`: Testes específicos do Headscale (imagem oficial `headscale/headscale:v0.29.8`, mapeamento `8085 -> 8080`, boot zero-config via `HEADSCALE_*`, `read_only: true` + `tmpfs`, `HEADSCALE_TRUSTED_PROXIES` pass-through, healthcheck nativo `headscale health` e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-053`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_pangolin.py`: Testes específicos do Pangolin (imagens oficiais `fosrl/pangolin:1.28.3` + `traefik:v3.7.23` em modo local sem Gerbil/`network_mode`, roteamento `/api/v1 -> 3000` e `/ -> 3002` na porta `8086`, validação YAML dos heredocs gerados no primeiro boot, `SERVER_SECRET` aleatório e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-054`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

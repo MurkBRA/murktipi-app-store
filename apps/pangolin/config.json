@@ -1,0 +1,102 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "pangolin",
+  "name": "Pangolin",
+  "port": 8086,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Self-hosted identity-aware reverse proxy and access control dashboard running official fosrl/pangolin:1.28.3 paired with traefik:v3.7.23 in local mode (no Gerbil or host port 80/443 conflicts), with auto-generated configs, Badger plugin support, SQLite persistence, and unified routing on port 8086.",
+  "short_desc": "Identity-aware reverse proxy and access control",
+  "author": "Fossorial",
+  "tipi_version": 1,
+  "version": "1.28.3",
+  "source": "https://github.com/fosrl/pangolin",
+  "website": "https://pangolin.net",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "random",
+      "label": "SERVER_SECRET",
+      "hint": "Cryptographic secret used to sign Pangolin sessions and tokens. Auto-generated on install.",
+      "min": 32,
+      "env_variable": "SERVER_SECRET",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "PANGOLIN_DASHBOARD_URL",
+      "hint": "Full URL used to access the Pangolin dashboard (must match your browser URL for CORS and redirects). Written to config.yml on first boot.",
+      "placeholder": "https://pangolin.yourdomain.com",
+      "regex": "^https?://[A-Za-z0-9._:/-]+$",
+      "pattern_error": "Must start with http:// or https:// and contain only valid URL characters.",
+      "env_variable": "PANGOLIN_DASHBOARD_URL",
+      "default": "http://127.0.0.1:8086",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "PANGOLIN_BASE_DOMAIN",
+      "hint": "Default base domain managed by Pangolin for local site resources. Written to config.yml on first boot.",
+      "placeholder": "pangolin.internal",
+      "regex": "^[A-Za-z0-9.-]+$",
+      "pattern_error": "Enter a valid domain name without protocol or trailing slash.",
+      "env_variable": "PANGOLIN_BASE_DOMAIN",
+      "default": "pangolin.internal",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "PANGOLIN_LOG_LEVEL",
+      "hint": "Server logging verbosity. Written to config.yml on first boot. Defaults to info.",
+      "env_variable": "PANGOLIN_LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" }
+      ]
+    },
+    {
+      "type": "boolean",
+      "label": "PANGOLIN_DISABLE_SIGNUP_WITHOUT_INVITE",
+      "hint": "Block new account registration without an invitation link. Written to config.yml on first boot. Defaults to true.",
+      "env_variable": "PANGOLIN_DISABLE_SIGNUP_WITHOUT_INVITE",
+      "default": true,
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "PANGOLIN_ALLOW_RAW_RESOURCES",
+      "hint": "Allow creating raw TCP/UDP resources in Pangolin. Written to config.yml on first boot. Defaults to true.",
+      "env_variable": "PANGOLIN_ALLOW_RAW_RESOURCES",
+      "default": true,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name for Pangolin. Default: pangolin (if left blank, falls back to pangolin).",
+      "placeholder": "pangolin",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "pangolin",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "traefik_container_name",
+      "hint": "Custom Docker container name for the bundled Traefik gateway. Default: pangolin-traefik (if left blank, falls back to pangolin-traefik).",
+      "placeholder": "pangolin-traefik",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "TRAEFIK_CONTAINER_NAME",
+      "default": "pangolin-traefik",
+      "required": false
+    }
+  ]
+}

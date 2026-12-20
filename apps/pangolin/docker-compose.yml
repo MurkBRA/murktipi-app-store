@@ -1,0 +1,161 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  pangolin:
+    image: fosrl/pangolin:1.28.3
+    container_name: "${CONTAINER_NAME:-pangolin}"
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /app/config/db /app/config/logs
+        DASH_URL="$PANGOLIN_DASHBOARD_URL"
+        if [ -z "$DASH_URL" ]; then
+          DASH_URL="http://127.0.0.1:8086"
+        fi
+        if [ ! -f /app/config/config.yml ] && [ ! -f /app/config/config.yaml ]; then
+          cat <<EOF > /app/config/config.yml
+        gerbil:
+          start_port: 51820
+          base_endpoint: "$PANGOLIN_BASE_DOMAIN"
+
+        app:
+          dashboard_url: "$DASH_URL"
+          log_level: "$PANGOLIN_LOG_LEVEL"
+          telemetry:
+            anonymous_usage: false
+
+        domains:
+          domain1:
+            base_domain: "$PANGOLIN_BASE_DOMAIN"
+
+        server:
+          internal_hostname: "$PANGOLIN_INTERNAL_HOSTNAME"
+          cors:
+            origins: ["$DASH_URL"]
+            methods: ["GET", "POST", "PUT", "DELETE", "PATCH"]
+            allowed_headers: ["X-CSRF-Token", "Content-Type"]
+            credentials: false
+
+        flags:
+          require_email_verification: false
+          disable_signup_without_invite: $PANGOLIN_DISABLE_SIGNUP_WITHOUT_INVITE
+          disable_user_create_org: false
+          allow_raw_resources: $PANGOLIN_ALLOW_RAW_RESOURCES
+          disable_basic_wireguard_sites: true
+        EOF
+        fi
+        exec npm run start
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/app/config
+    environment:
+      - TZ=${TZ}
+      - SERVER_SECRET=${SERVER_SECRET}
+      - PANGOLIN_INTERNAL_HOSTNAME=${CONTAINER_NAME:-pangolin}
+      - PANGOLIN_DASHBOARD_URL
+      - PANGOLIN_BASE_DOMAIN=${PANGOLIN_BASE_DOMAIN:-pangolin.internal}
+      - PANGOLIN_LOG_LEVEL=${PANGOLIN_LOG_LEVEL:-info}
+      - PANGOLIN_DISABLE_SIGNUP_WITHOUT_INVITE=${PANGOLIN_DISABLE_SIGNUP_WITHOUT_INVITE:-true}
+      - PANGOLIN_ALLOW_RAW_RESOURCES=${PANGOLIN_ALLOW_RAW_RESOURCES:-true}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/api/v1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - tipi_main_network
+
+  traefik:
+    image: traefik:v3.7.23
+    container_name: "${TRAEFIK_CONTAINER_NAME:-pangolin-traefik}"
+    restart: unless-stopped
+    depends_on:
+      pangolin:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        mkdir -p /etc/traefik
+        if [ ! -f /etc/traefik/traefik_config.yml ]; then
+          cat <<EOF > /etc/traefik/traefik_config.yml
+        providers:
+          http:
+            endpoint: http://$PANGOLIN_INTERNAL_HOSTNAME:3001/api/v1/traefik-config
+            pollInterval: 5s
+          file:
+            filename: /etc/traefik/dynamic_config.yml
+        experimental:
+          plugins:
+            badger:
+              moduleName: github.com/fosrl/badger
+              version: v1.7.0
+        log:
+          level: INFO
+          format: common
+        entryPoints:
+          web:
+            address: ":80"
+            http:
+              encodedCharacters:
+                allowEncodedSlash: true
+                allowEncodedQuestionMark: true
+        serversTransport:
+          insecureSkipVerify: true
+        ping:
+          entryPoint: web
+        EOF
+        fi
+        if [ ! -f /etc/traefik/dynamic_config.yml ]; then
+          cat <<EOF > /etc/traefik/dynamic_config.yml
+        http:
+          routers:
+            api-router:
+              rule: "PathPrefix(\`/api/v1\`)"
+              priority: 100
+              entryPoints:
+                - web
+              service: api-service
+            next-router:
+              rule: "PathPrefix(\`/\`)"
+              priority: 1
+              entryPoints:
+                - web
+              service: next-service
+          services:
+            next-service:
+              loadBalancer:
+                servers:
+                  - url: "http://$PANGOLIN_INTERNAL_HOSTNAME:3002"
+            api-service:
+              loadBalancer:
+                servers:
+                  - url: "http://$PANGOLIN_INTERNAL_HOSTNAME:3000"
+        EOF
+        fi
+        exec traefik --configFile=/etc/traefik/traefik_config.yml
+    ports:
+      - "${APP_PORT}:80"
+    volumes:
+      - ${APP_DATA_DIR}/data/traefik:/etc/traefik
+    environment:
+      - TZ=${TZ}
+      - PANGOLIN_INTERNAL_HOSTNAME=${CONTAINER_NAME:-pangolin}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 80
+
+networks:
+  tipi_main_network:
+    external: true

@@ -58,6 +58,7 @@ Tracker:
 - REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.23 + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
 - REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.23 best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
 - REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
+- REG-054: Pangolin must use official pinned fosrl/pangolin + traefik images in local mode without Gerbil, network_mode, or host 80/443 bindings, auto-generate valid config.yml/traefik YAML using PANGOLIN_INTERNAL_HOSTNAME, split /api/v1 -> 3000 and / -> 3002 on port 8086, mask SERVER_SECRET via random type, and avoid custom packages/workflows
 """
 
 import re
@@ -1532,3 +1533,63 @@ def test_reg_053_headscale_official_pinned_zero_config_and_port_8085(repo_root, 
 
     assert not (repo_root / "packages" / "headscale").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-headscale.yml").exists()
+
+
+def test_reg_054_pangolin_local_mode_official_images_and_traefik_split_routing(repo_root, get_app_config, get_app_compose):
+    """[REG-054] Pangolin must run official fosrl/pangolin:1.28.3 paired with traefik:v3.7.23 in local mode
+    (no Gerbil, no network_mode: service:gerbil, no host 80/443 bindings), auto-generate config.yml and
+    Traefik YAML pointing to ${CONTAINER_NAME:-pangolin}, split /api/v1 -> 3000 and / -> 3002 behind
+    host port 8086 -> 80, and auto-generate SERVER_SECRET via Runtipi random type."""
+    import yaml
+
+    cfg = get_app_config("pangolin")
+    compose = get_app_compose("pangolin")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-054] Expected X.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 8086
+    assert cfg.get("port") not in {get_app_config("termix")["port"], get_app_config("headscale")["port"]}
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["SERVER_SECRET"]["type"] == "random"
+    assert fields["CONTAINER_NAME"]["default"] == "pangolin"
+    assert fields["TRAEFIK_CONTAINER_NAME"]["default"] == "pangolin-traefik"
+
+    services = compose["services"]
+    assert set(services.keys()) == {"pangolin", "traefik"}
+    assert "gerbil" not in services
+
+    pg = services["pangolin"]
+    tr = services["traefik"]
+    assert pg["image"] == f"fosrl/pangolin:{version}"
+    assert tr["image"] == "traefik:v3.7.23"
+    assert "network_mode" not in pg and "network_mode" not in tr
+    assert tr["depends_on"] == {"pangolin": {"condition": "service_healthy"}}
+    assert [str(p) for p in tr["ports"]] == ["${APP_PORT}:80"]
+    assert tr["x-runtipi"]["is_main"] is True and tr["x-runtipi"]["internal_port"] == 80
+    assert "ports" not in pg
+    assert "PANGOLIN_INTERNAL_HOSTNAME=${CONTAINER_NAME:-pangolin}" in [str(e) for e in tr["environment"]]
+    assert "SERVER_SECRET=${SERVER_SECRET}" in [str(e) for e in pg["environment"]]
+
+    # Verify Traefik dynamic router preserves backtick rule quoting after POSIX heredoc unescaping
+    tr_script = tr["entrypoint"][2]
+    assert "PathPrefix(\\`/api/v1\\`)" in tr_script
+    assert "PathPrefix(\\`/\\`)" in tr_script
+    assert "http://$PANGOLIN_INTERNAL_HOSTNAME:3001/api/v1/traefik-config" in tr_script
+    assert "http://$PANGOLIN_INTERNAL_HOSTNAME:3000" in tr_script
+    assert "http://$PANGOLIN_INTERNAL_HOSTNAME:3002" in tr_script
+
+    # Verify Pangolin bootstrap disables basic WireGuard sites without Gerbil
+    pg_script = pg["command"][2]
+    assert "disable_basic_wireguard_sites: true" in pg_script
+    assert "exec npm run start" in pg_script
+
+    # Sanity check YAML parse of raw heredoc snippet in dynamic_config
+    m = re.search(r"cat <<EOF > /etc/traefik/dynamic_config\.yml\n(.*?)\nEOF", tr_script, re.DOTALL)
+    assert m
+    dyn_yaml = yaml.safe_load(m.group(1).replace("\\`", "`").replace("$PANGOLIN_INTERNAL_HOSTNAME", "pangolin"))
+    assert dyn_yaml["http"]["routers"]["api-router"]["service"] == "api-service"
+    assert dyn_yaml["http"]["routers"]["next-router"]["service"] == "next-service"
+
+    assert not (repo_root / "packages" / "pangolin").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-pangolin.yml").exists()
