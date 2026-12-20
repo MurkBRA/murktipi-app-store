@@ -1,0 +1,433 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  ziti-controller:
+    image: openziti/ziti-controller:2.0.9
+    container_name: "${ZITI_CONTROLLER_CONTAINER_NAME:-zrok-ziti-controller}"
+    restart: unless-stopped
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -o errexit -o nounset -o pipefail
+        chown -R 2171:2171 /ziti-controller
+        exec setpriv --reuid=2171 --regid=2171 --clear-groups env HOME=/ziti-controller /bin/bash -c '
+          set -o errexit -o nounset -o pipefail
+          exec 3>/dev/null
+          source /bootstrap.bash
+          if [ ! -s config.yml ]; then
+            ZITI_AUTO_RENEW_CERTS=true bootstrap config.yml
+          fi
+          ziti pki create server \
+            --pki-root "$ZITI_PKI_ROOT" \
+            --ca-name "$ZITI_INTERMEDIATE_FILE" \
+            --key-file "$ZITI_SERVER_FILE" \
+            --server-file "$ZITI_SERVER_FILE" \
+            --server-name "$ZITI_CLUSTER_NODE_NAME" \
+            --dns "localhost,$ZITI_CTRL_ADVERTISED_ADDRESS,$ZITI_INTERNAL_HOSTNAME" \
+            --ip "127.0.0.1,::1" \
+            --allow-overwrite \
+            --spiffe-id "controller/$ZITI_CLUSTER_NODE_NAME"
+          export ZITI_AUTO_RENEW_CERTS=false
+          exec /entrypoint.bash run config.yml
+        '
+    environment:
+      TZ: "${TZ}"
+      ZITI_BOOTSTRAP: "true"
+      ZITI_BOOTSTRAP_CLUSTER: "true"
+      ZITI_CTRL_ADVERTISED_ADDRESS: "ziti.${ZROK2_DNS_ZONE}"
+      ZITI_CTRL_ADVERTISED_PORT: "${ZITI_CTRL_PORT:-1280}"
+      ZITI_INTERNAL_HOSTNAME: "${ZITI_CONTROLLER_CONTAINER_NAME:-zrok-ziti-controller}"
+      ZITI_USER: admin
+      ZITI_PWD: "${ZITI_PWD}"
+      ZITI_CLUSTER_TRUST_DOMAIN: "${ZROK2_DNS_ZONE}"
+      ZITI_CLUSTER_NODE_NAME: ziti-ctrl
+      PFXLOG_NO_JSON: "true"
+    volumes:
+      - ${APP_DATA_DIR}/data/ziti-controller:/ziti-controller
+    ports:
+      - "${ZITI_CTRL_PORT:-1280}:${ZITI_CTRL_PORT:-1280}"
+    healthcheck:
+      test: ["CMD", "ziti", "agent", "stats"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - tipi_main_network
+
+  ziti-router-init:
+    image: openziti/ziti-controller:2.0.9
+    container_name: "${ZITI_ROUTER_INIT_CONTAINER_NAME:-zrok-ziti-router-init}"
+    restart: "no"
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -o errexit -o nounset -o pipefail
+
+        retry() {
+          local max="$1" delay="$2" desc="$3"
+          shift 3
+          local n=1
+          while true; do
+            if "$@"; then return 0; fi
+            if (( n >= max )); then
+              echo "ERROR: $desc failed after $max attempts" >&2
+              exit 1
+            fi
+            echo "WARN: $desc failed (attempt $n/$max), retrying in $delay s..."
+            sleep "$delay"
+            (( n++ ))
+          done
+        }
+
+        JWT_FILE="/ziti-router/$ZITI_ROUTER_NAME.jwt"
+        ZITI_ENDPOINT="https://$ZITI_CTRL_HOST:$ZITI_CTRL_PORT"
+
+        echo "INFO: logging into Ziti controller at $ZITI_ENDPOINT..."
+        retry 60 5 "Ziti controller login" \
+          ziti edge login "$ZITI_ENDPOINT" \
+            --username "$ZITI_USER" \
+            --password "$ZITI_PWD" \
+            --yes
+
+        if [ -f "/ziti-router/$ZITI_ROUTER_NAME.cert.pem" ] || [ -f "/ziti-router/certs/cert.pem" ]; then
+          echo "INFO: router identity already exists, ensuring ownership"
+          chown -R 2171:2171 /ziti-router
+          exit 0
+        fi
+
+        _create_router() {
+          if ziti edge list edge-routers "name=\"$ZITI_ROUTER_NAME\"" 2>/dev/null | grep -q "$ZITI_ROUTER_NAME"; then
+            echo "INFO: edge router '$ZITI_ROUTER_NAME' already exists"
+            return 0
+          fi
+          echo "INFO: creating edge router '$ZITI_ROUTER_NAME'..."
+          ziti edge create edge-router "$ZITI_ROUTER_NAME" \
+            --jwt-output-file "$JWT_FILE" \
+            --tunneler-enabled
+          echo "INFO: edge router created, JWT saved to $JWT_FILE"
+        }
+
+        retry 5 3 "create edge router" _create_router
+        chown -R 2171:2171 /ziti-router
+    environment:
+      TZ: "${TZ}"
+      ZITI_CTRL_HOST: "${ZITI_CONTROLLER_CONTAINER_NAME:-zrok-ziti-controller}"
+      ZITI_CTRL_PORT: "${ZITI_CTRL_PORT:-1280}"
+      ZITI_USER: admin
+      ZITI_PWD: "${ZITI_PWD}"
+      ZITI_ROUTER_NAME: zrok2-router
+    depends_on:
+      ziti-controller:
+        condition: service_healthy
+    volumes:
+      - ${APP_DATA_DIR}/data/ziti-router:/ziti-router
+    networks:
+      - tipi_main_network
+
+  ziti-router:
+    image: openziti/ziti-router:2.0.9
+    container_name: "${ZITI_ROUTER_CONTAINER_NAME:-zrok-ziti-router}"
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ}"
+      ZITI_BOOTSTRAP: "true"
+      ZITI_BOOTSTRAP_ENROLLMENT: "true"
+      ZITI_BOOTSTRAP_CONFIG: "true"
+      ZITI_AUTO_RENEW_CERTS: "true"
+      ZITI_CTRL_ADVERTISED_ADDRESS: "ziti.${ZROK2_DNS_ZONE}"
+      ZITI_CTRL_ADVERTISED_PORT: "${ZITI_CTRL_PORT:-1280}"
+      ZITI_ROUTER_ADVERTISED_ADDRESS: "router.${ZROK2_DNS_ZONE}"
+      ZITI_ROUTER_PORT: "${ZITI_ROUTER_PORT:-3022}"
+      ZITI_ROUTER_NAME: zrok2-router
+      ZITI_ENROLL_TOKEN: /ziti-router/zrok2-router.jwt
+      PFXLOG_NO_JSON: "true"
+    depends_on:
+      ziti-router-init:
+        condition: service_completed_successfully
+    volumes:
+      - ${APP_DATA_DIR}/data/ziti-router:/ziti-router
+    ports:
+      - "${ZITI_ROUTER_PORT:-3022}:${ZITI_ROUTER_PORT:-3022}"
+    healthcheck:
+      test: ["CMD", "ziti", "agent", "stats"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - tipi_main_network
+
+  postgresql:
+    image: postgres:16.16-alpine
+    container_name: "${POSTGRES_CONTAINER_NAME:-zrok-postgres}"
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ}"
+      POSTGRES_USER: zrok2
+      POSTGRES_PASSWORD: "${ZROK2_DB_PASSWORD}"
+      POSTGRES_DB: zrok2
+    volumes:
+      - ${APP_DATA_DIR}/data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zrok2 -d zrok2"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - tipi_main_network
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: "${RABBITMQ_CONTAINER_NAME:-zrok-rabbitmq}"
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ}"
+      RABBITMQ_DEFAULT_USER: zrok2
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD}"
+    volumes:
+      - ${APP_DATA_DIR}/data/rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - tipi_main_network
+
+  zrok2-init:
+    image: openziti/zrok2:2.0.12
+    container_name: "${ZROK_INIT_CONTAINER_NAME:-zrok-init}"
+    restart: "no"
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -o errexit -o nounset -o pipefail
+
+        # Load upstream bootstrap library functions without executing main().
+        source /usr/local/bin/zrok2-bootstrap
+
+        export ZITI_ADMIN_PASSWORD="$ZITI_PWD"
+        export ZITI_ADMIN_USER="$ZITI_USER"
+        export ZITI_API_ENDPOINT="https://$ZITI_CTRL_HOST:$ZITI_CTRL_PORT"
+        export ZROK2_NAMESPACE_TOKEN="$ZROK2_NAMESPACE_TOKEN"
+        export ZROK2_AMQP_URL="amqp://zrok2:$RABBITMQ_PASSWORD@$RABBITMQ_HOST:$RABBITMQ_PORT"
+
+        CONFIG_DIR="/var/lib/zrok2/config"
+        CTRL_CONFIG="$CONFIG_DIR/ctrl.yaml"
+        FRONTEND_CONFIG="$CONFIG_DIR/frontend.yaml"
+        STORE_PATH="host=$POSTGRES_HOST port=$POSTGRES_PORT user=zrok2 password=$ZROK2_DB_PASSWORD dbname=zrok2 sslmode=disable"
+        ZROK2_PORT="18080"
+
+        export ZROK2_API_ENDPOINT="http://127.0.0.1:$ZROK2_PORT"
+        export ZROK2_ADMIN_TOKEN
+
+        _ziti_login() {
+          ziti edge login "$ZITI_API_ENDPOINT" \
+            --username "$ZITI_ADMIN_USER" \
+            --password "$ZITI_ADMIN_PASSWORD" \
+            --yes 2>/dev/null
+        }
+
+        _zrok2_bootstrap() {
+          zrok2 admin bootstrap "$CTRL_CONFIG" 2>&1 \
+            | tee /dev/stderr \
+            | grep -qE '(bootstrap complete|already bootstrapped)'
+        }
+
+        _zrok2_ctrl_healthy() {
+          curl -sf "http://127.0.0.1:$ZROK2_PORT/api/v1/version" >/dev/null 2>&1
+        }
+
+        _zrok2_ctrl_alive() {
+          kill -0 "$CTRL_PID" 2>/dev/null
+        }
+
+        mkdir -p "$CONFIG_DIR"
+
+        if [ ! -f "$CTRL_CONFIG" ]; then
+          info "Generating $CTRL_CONFIG..."
+          cat > "$CTRL_CONFIG" <<CTRLEOF
+        v: 4
+        admin:
+          secrets:
+            - "$ZROK2_ADMIN_TOKEN"
+        endpoint:
+          host: 0.0.0.0
+          port: $ZROK2_PORT
+        store:
+          path: "$STORE_PATH"
+          type: "postgres"
+        ziti:
+          api_endpoint: "$ZITI_API_ENDPOINT"
+          username: "$ZITI_ADMIN_USER"
+          password: "$ZITI_ADMIN_PASSWORD"
+        maintenance:
+          registration:
+            expiration_timeout: 24h
+            check_frequency: 1h
+            batch_limit: 500
+          reset_password:
+            expiration_timeout: 15m
+            check_frequency: 15m
+            batch_limit: 500
+        CTRLEOF
+          chmod 640 "$CTRL_CONFIG"
+        else
+          info "Controller config already exists at $CTRL_CONFIG, skipping"
+        fi
+
+        if [ ! -f "$FRONTEND_CONFIG" ]; then
+          cat > "$FRONTEND_CONFIG" <<FEEOF
+        v: 4
+        host_match: "$ZROK2_DNS_ZONE"
+        address: "0.0.0.0:8080"
+        FEEOF
+          chmod 640 "$FRONTEND_CONFIG"
+        fi
+
+        info "Waiting for Ziti controller..."
+        wait_for 300 3 "Ziti controller login" _ziti_login
+
+        info "Running zrok2 admin bootstrap..."
+        wait_for 120 3 "zrok2 admin bootstrap" _zrok2_bootstrap
+
+        info "Starting temporary zrok2 controller for admin commands..."
+        zrok2 controller "$CTRL_CONFIG" &
+        CTRL_PID=$!
+        trap 'kill "$CTRL_PID" 2>/dev/null || true; wait "$CTRL_PID" 2>/dev/null || true' EXIT
+
+        wait_for 60 1 "temporary zrok2 controller health" _zrok2_ctrl_healthy
+        if ! _zrok2_ctrl_alive; then
+          die "Temporary controller exited unexpectedly"
+        fi
+
+        FRONTEND_TOKEN=""
+        retry 5 3 "create dynamic frontend" step_create_frontend
+        retry 5 3 "create public namespace" step_create_namespace
+        retry 5 3 "map namespace to frontend" step_map_namespace_frontend
+
+        export CONTROLLER_HOME="$HOME"
+        export CTRL_CONFIG
+        retry 5 3 "create dynamicProxyController" step_dynamic_proxy_controller
+
+        if [ -f "$HOME/.zrok2/identities/public.json" ]; then
+          cp "$HOME/.zrok2/identities/public.json" "$CONFIG_DIR/public.json"
+          info "Saved public frontend identity"
+        fi
+
+        kill "$CTRL_PID" 2>/dev/null || true
+        wait "$CTRL_PID" 2>/dev/null || true
+        trap - EXIT
+
+        cat > "$FRONTEND_CONFIG" <<FEEOF
+        v: 1
+
+        frontend_token: $FRONTEND_TOKEN
+        identity: public
+        bind_address: 0.0.0.0:8080
+        host_match: $ZROK2_DNS_ZONE
+        mapping_refresh_interval: 1m
+
+        amqp_subscriber:
+          url: $ZROK2_AMQP_URL
+          exchange_name: dynamicProxy
+
+        controller:
+          identity_path: $CONFIG_DIR/public.json
+          service_name: dynamicProxyController
+        FEEOF
+        chmod 640 "$FRONTEND_CONFIG"
+
+        chown -R 2171:2171 /var/lib/zrok2
+        info "zrok2-init complete"
+    environment:
+      TZ: "${TZ}"
+      ZROK2_DNS_ZONE: "${ZROK2_DNS_ZONE}"
+      ZROK2_ADMIN_TOKEN: "${ZROK2_ADMIN_TOKEN}"
+      ZROK2_NAMESPACE_TOKEN: "${ZROK2_NAMESPACE_TOKEN:-public}"
+      ZITI_CTRL_HOST: "${ZITI_CONTROLLER_CONTAINER_NAME:-zrok-ziti-controller}"
+      ZITI_CTRL_PORT: "${ZITI_CTRL_PORT:-1280}"
+      ZITI_USER: admin
+      ZITI_PWD: "${ZITI_PWD}"
+      POSTGRES_HOST: "${POSTGRES_CONTAINER_NAME:-zrok-postgres}"
+      POSTGRES_PORT: "5432"
+      ZROK2_DB_PASSWORD: "${ZROK2_DB_PASSWORD}"
+      RABBITMQ_HOST: "${RABBITMQ_CONTAINER_NAME:-zrok-rabbitmq}"
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD}"
+      HOME: /var/lib/zrok2
+    depends_on:
+      ziti-controller:
+        condition: service_healthy
+      postgresql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ${APP_DATA_DIR}/data/zrok2:/var/lib/zrok2
+    networks:
+      - tipi_main_network
+
+  zrok2-controller:
+    image: openziti/zrok2:2.0.12
+    container_name: "${CONTAINER_NAME:-zrok-controller}"
+    restart: unless-stopped
+    command: ["controller", "/var/lib/zrok2/config/ctrl.yaml"]
+    environment:
+      TZ: "${TZ}"
+      ZROK2_ADMIN_TOKEN: "${ZROK2_ADMIN_TOKEN}"
+      ZROK2_API_ENDPOINT: http://127.0.0.1:18080
+      HOME: /var/lib/zrok2
+    depends_on:
+      zrok2-init:
+        condition: service_completed_successfully
+    volumes:
+      - ${APP_DATA_DIR}/data/zrok2:/var/lib/zrok2
+    ports:
+      - "${APP_PORT}:18080"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:18080/api/v1/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 18080
+
+  zrok2-frontend:
+    image: openziti/zrok2:2.0.12
+    container_name: "${FRONTEND_CONTAINER_NAME:-zrok-frontend}"
+    restart: unless-stopped
+    command: ["access", "dynamicProxy", "/var/lib/zrok2/config/frontend.yaml"]
+    environment:
+      TZ: "${TZ}"
+      ZROK2_API_ENDPOINT: "http://${CONTAINER_NAME:-zrok-controller}:18080"
+      HOME: /var/lib/zrok2
+    depends_on:
+      zrok2-controller:
+        condition: service_healthy
+      ziti-router:
+        condition: service_healthy
+    volumes:
+      - ${APP_DATA_DIR}/data/zrok2:/var/lib/zrok2:ro
+    ports:
+      - "${ZROK2_FRONTEND_PORT:-8088}:8080"
+    networks:
+      - tipi_main_network
+
+networks:
+  tipi_main_network:
+    external: true

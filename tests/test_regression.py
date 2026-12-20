@@ -62,6 +62,7 @@ Tracker:
 - REG-055: Netmaker must use official pinned gravitl/netmaker, gravitl/netmaker-ui, eclipse-mosquitto (websockets), and caddy images behind unified port 8087 -> 80 (no host 80/443 bindings), wait on service_healthy dependencies, hash MQTT credentials via mosquitto_passwd -c -b, preserve pass-through SERVER_HOST/BROKER_ENDPOINT/NETMAKER_PUBLIC_URL with safe IPv4/IPv6 URL derivation, enforce ordered Caddy route {} routing (@ws -> mq, /api/* -> netmaker, fallback -> ui), generate MASTER_KEY and MQ_PASSWORD via random type, and avoid custom packages/workflows
 - REG-056: Nebula must use official pinned nebulaoss/nebula:1.12.0 image (no custom package/workflow), expose UDP port 4242 via ${APP_PORT}:4242/udp with exposable: false, enable NET_ADMIN + /dev/net/tun + read_only + no-new-privileges, mount /var/run/nebula tmpfs strictly as mode=0755,uid=0,gid=0 (required by Nebula checkSocketDir), and use native distroless nebula ctl healthcheck
 - REG-057: frp must use official pinned fatedier/frps image (no custom package/workflow), expose dashboard port 7500 -> 7500 and TCP control port FRP_BIND_PORT -> 7000 (no host 80/443 bindings), auto-generate frps.toml with Go .Envs template placeholders (keeping secrets off disk and safe under quoting), run read_only with tmpfs /tmp for BusyBox ash heredocs, probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and FRP_DASHBOARD_PASSWORD via random type
+- REG-058: zrok must use official pinned openziti/zrok2, ziti-controller, ziti-router, postgres, and rabbitmq images (no custom package/workflow), bind controller on 18080 and frontend on 8088 -> 8080 (avoiding Termix port 8080), keep strict tipi_main_network without aliases, target container names internally, add internal DNS SAN to ziti-controller with fd 3 + setpriv 2171 drop, chown /ziti-router to 2171, authenticate RabbitMQ (no guest:guest on shared network), keep endpoint: unindented for step_dynamic_proxy_controller, and auto-generate all secrets via random type
 """
 
 import re
@@ -1762,3 +1763,67 @@ def test_reg_057_frp_official_pinned_env_template_and_healthz(repo_root, get_app
 
     assert not (repo_root / "packages" / "frp").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-frp.yml").exists()
+
+
+def test_reg_058_zrok_official_stack_san_wrapper_and_authenticated_amqp(repo_root, get_app_config, get_app_compose):
+    """[REG-058] zrok must run official pinned openziti/zrok2:2.0.12 with OpenZiti 2.0.9,
+    PostgreSQL 16.16, and authenticated RabbitMQ 3.13 (no guest:guest on shared tipi_main_network),
+    avoid port 8080 collision by mapping ZROK2_FRONTEND_PORT (8088) -> 8080, target container names
+    internally, set up fd 3 + extra internal DNS SAN + setpriv 2171 drop in ziti-controller,
+    chown /ziti-router to 2171 in ziti-router-init, and auto-generate all 4 secrets via random."""
+    cfg = get_app_config("zrok")
+    compose = get_app_compose("zrok")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-058] Expected X.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 18080
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["ZROK2_DNS_ZONE"]["required"] is True
+    assert fields["ZROK2_FRONTEND_PORT"]["default"] == 8088
+    assert fields["ZROK2_FRONTEND_PORT"]["default"] != get_app_config("termix")["port"]
+    for secret in ("ZROK2_ADMIN_TOKEN", "ZITI_PWD", "ZROK2_DB_PASSWORD", "RABBITMQ_PASSWORD"):
+        assert fields[secret]["type"] == "random"
+
+    services = compose["services"]
+    assert set(services.keys()) == {
+        "ziti-controller",
+        "ziti-router-init",
+        "ziti-router",
+        "postgresql",
+        "rabbitmq",
+        "zrok2-init",
+        "zrok2-controller",
+        "zrok2-frontend",
+    }
+    assert services["zrok2-controller"]["image"] == f"openziti/zrok2:{version}"
+    assert services["zrok2-frontend"]["image"] == f"openziti/zrok2:{version}"
+    assert services["zrok2-init"]["image"] == f"openziti/zrok2:{version}"
+    assert services["ziti-controller"]["image"] == "openziti/ziti-controller:2.0.9"
+    assert services["ziti-router"]["image"] == "openziti/ziti-router:2.0.9"
+    assert services["rabbitmq"]["environment"]["RABBITMQ_DEFAULT_USER"] == "zrok2"
+
+    zc_script = services["ziti-controller"]["entrypoint"][2]
+    assert "exec 3>/dev/null" in zc_script
+    assert "setpriv --reuid=2171 --regid=2171 --clear-groups" in zc_script
+    assert "--dns \"localhost,$ZITI_CTRL_ADVERTISED_ADDRESS,$ZITI_INTERNAL_HOSTNAME\"" in zc_script
+
+    zri_script = services["ziti-router-init"]["entrypoint"][2]
+    assert "chown -R 2171:2171 /ziti-router" in zri_script
+
+    zi_script = services["zrok2-init"]["entrypoint"][2]
+    assert "guest:guest" not in zi_script
+    assert "amqp://zrok2:$RABBITMQ_PASSWORD@$RABBITMQ_HOST:$RABBITMQ_PORT" in zi_script
+    assert "host=$POSTGRES_HOST port=$POSTGRES_PORT" in zi_script
+    assert "https://$ZITI_CTRL_HOST:$ZITI_CTRL_PORT" in zi_script
+    assert "\nendpoint:\n" in zi_script
+    assert "chown -R 2171:2171 /var/lib/zrok2" in zi_script
+
+    assert not (repo_root / "packages" / "zrok").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-zrok.yml").exists()
+
+
+
+
+
+

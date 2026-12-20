@@ -1,0 +1,188 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "zrok",
+  "name": "zrok",
+  "port": 18080,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Self-hosted zero-trust sharing and tunneling platform powered by OpenZiti (zrok2 v2.0.12). Bundles official openziti/zrok2, openziti/ziti-controller, openziti/ziti-router, PostgreSQL 16, and RabbitMQ 3.13 with automated first-boot provisioning, auto-generated secrets, controller API and web console on port 18080, and dynamic wildcard share frontend on port 8088.",
+  "short_desc": "Self-hosted zero-trust tunneling and sharing platform",
+  "author": "OpenZiti / NetFoundry",
+  "tipi_version": 1,
+  "version": "2.0.12",
+  "source": "https://github.com/openziti/zrok",
+  "website": "https://zrok.io",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "ZROK2_DNS_ZONE",
+      "hint": "Base DNS zone for this zrok instance (without protocol or trailing dot). Requires DNS records for *.zone, ziti.zone, and router.zone pointing to your server IP.",
+      "placeholder": "zrok.yourdomain.com",
+      "regex": "^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$",
+      "pattern_error": "Enter a valid domain name without protocol, wildcard, or trailing dot.",
+      "env_variable": "ZROK2_DNS_ZONE",
+      "required": true
+    },
+    {
+      "type": "random",
+      "label": "ZROK2_ADMIN_TOKEN",
+      "hint": "Administrative secret token for zrok2 controller admin operations. Auto-generated on install and written to ctrl.yaml on first boot.",
+      "min": 32,
+      "env_variable": "ZROK2_ADMIN_TOKEN",
+      "required": true
+    },
+    {
+      "type": "random",
+      "label": "ZITI_PWD",
+      "hint": "Password for the OpenZiti controller admin user. Auto-generated on install.",
+      "min": 24,
+      "env_variable": "ZITI_PWD",
+      "required": true
+    },
+    {
+      "type": "random",
+      "label": "ZROK2_DB_PASSWORD",
+      "hint": "Password for the bundled PostgreSQL database used by zrok2. Auto-generated on install.",
+      "min": 24,
+      "env_variable": "ZROK2_DB_PASSWORD",
+      "required": true
+    },
+    {
+      "type": "random",
+      "label": "RABBITMQ_PASSWORD",
+      "hint": "Password for the bundled RabbitMQ AMQP broker (user zrok2). Auto-generated on install.",
+      "min": 24,
+      "env_variable": "RABBITMQ_PASSWORD",
+      "required": true
+    },
+    {
+      "type": "number",
+      "label": "ZROK2_FRONTEND_PORT",
+      "hint": "Host port mapped to the dynamic public share frontend (container port 8080). Defaults to 8088 to avoid conflicting with port 8080.",
+      "placeholder": "8088",
+      "env_variable": "ZROK2_FRONTEND_PORT",
+      "default": 8088,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "ZITI_CTRL_PORT",
+      "hint": "TCP port exposed for the OpenZiti controller API and enrollment endpoint. Defaults to 1280.",
+      "placeholder": "1280",
+      "env_variable": "ZITI_CTRL_PORT",
+      "default": 1280,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "ZITI_ROUTER_PORT",
+      "hint": "TCP port exposed for the OpenZiti edge router data plane. Defaults to 3022.",
+      "placeholder": "3022",
+      "env_variable": "ZITI_ROUTER_PORT",
+      "default": 3022,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ZROK2_NAMESPACE_TOKEN",
+      "hint": "Default open public namespace token created on first boot. Defaults to public.",
+      "placeholder": "public",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+      "pattern_error": "Must start with a letter or number and contain only letters, numbers, '_' or '-'.",
+      "env_variable": "ZROK2_NAMESPACE_TOKEN",
+      "default": "public",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name for the zrok2 controller. Default: zrok-controller (if left blank, falls back to zrok-controller).",
+      "placeholder": "zrok-controller",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "zrok-controller",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "frontend_container_name",
+      "hint": "Custom Docker container name for the zrok2 dynamic frontend. Default: zrok-frontend (if left blank, falls back to zrok-frontend).",
+      "placeholder": "zrok-frontend",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "FRONTEND_CONTAINER_NAME",
+      "default": "zrok-frontend",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "zrok_init_container_name",
+      "hint": "Custom Docker container name for the one-shot zrok2 bootstrap job. Default: zrok-init (if left blank, falls back to zrok-init).",
+      "placeholder": "zrok-init",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "ZROK_INIT_CONTAINER_NAME",
+      "default": "zrok-init",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ziti_controller_container_name",
+      "hint": "Custom Docker container name for the OpenZiti controller. Default: zrok-ziti-controller (if left blank, falls back to zrok-ziti-controller).",
+      "placeholder": "zrok-ziti-controller",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "ZITI_CONTROLLER_CONTAINER_NAME",
+      "default": "zrok-ziti-controller",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ziti_router_init_container_name",
+      "hint": "Custom Docker container name for the one-shot OpenZiti router enrollment job. Default: zrok-ziti-router-init (if left blank, falls back to zrok-ziti-router-init).",
+      "placeholder": "zrok-ziti-router-init",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "ZITI_ROUTER_INIT_CONTAINER_NAME",
+      "default": "zrok-ziti-router-init",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ziti_router_container_name",
+      "hint": "Custom Docker container name for the OpenZiti edge router. Default: zrok-ziti-router (if left blank, falls back to zrok-ziti-router).",
+      "placeholder": "zrok-ziti-router",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "ZITI_ROUTER_CONTAINER_NAME",
+      "default": "zrok-ziti-router",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "postgres_container_name",
+      "hint": "Custom Docker container name for PostgreSQL. Default: zrok-postgres (if left blank, falls back to zrok-postgres).",
+      "placeholder": "zrok-postgres",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "POSTGRES_CONTAINER_NAME",
+      "default": "zrok-postgres",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "rabbitmq_container_name",
+      "hint": "Custom Docker container name for RabbitMQ. Default: zrok-rabbitmq (if left blank, falls back to zrok-rabbitmq).",
+      "placeholder": "zrok-rabbitmq",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "RABBITMQ_CONTAINER_NAME",
+      "default": "zrok-rabbitmq",
+      "required": false
+    }
+  ]
+}

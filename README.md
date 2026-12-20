@@ -139,6 +139,12 @@ Rede overlay peer-to-peer criptografada e escalável (**Nebula** `nebulaoss/nebu
 - **Runtime Oficial & Endurecido:** Expõe `${APP_PORT}:4242/udp` (`exposable: false`, já que o tráfego é UDP), com `NET_ADMIN`, `/dev/net/tun`, filesystem `read_only: true`, `no-new-privileges:true`, `tmpfs` em `/var/run/nebula` com `mode=0755,uid=0,gid=0` (exigido pelo `checkSocketDir` do Nebula) e healthcheck nativo `nebula ctl -config /config/config.yml version`.
 - **Configuração Limpa:** Persiste `config.yml`, `ca.crt`, `host.crt` e `host.key` em `${APP_DATA_DIR}/data/config:/config` (com guia de criação via `/nebula-cert` na descrição do app) e expõe apenas `CONTAINER_NAME` opcional (`nebula`).
 
+### 18. 🔐 [zrok](apps/zrok)
+Plataforma self-hosted de túneis e compartilhamento zero-trust baseada em **OpenZiti** (**zrok2** `openziti/zrok2:2.0.12` + `openziti/ziti-controller:2.0.9` + `openziti/ziti-router:2.0.9` + `postgres:16.16-alpine` + `rabbitmq:3.13-management-alpine`, imagens oficiais `amd64`/`arm64`).
+
+- **Provisionamento Automático & Segredos Aleatórios:** Gera `ZROK2_ADMIN_TOKEN`, `ZITI_PWD`, `ZROK2_DB_PASSWORD` e `RABBITMQ_PASSWORD` automaticamente (`type: "random"`), inicializa PKI OpenZiti com SAN interno para chamadas container-a-container via `tipi_main_network`, registra o edge router, executa o bootstrap do `zrok2`, cria o namespace público padrão e autentica o RabbitMQ sem `guest:guest`.
+- **Portas Compatíveis com Runtipi:** Expõe API e console web do controller em `18080` (`${APP_PORT}:18080`), frontend dinâmico wildcard em `8088` (`${ZROK2_FRONTEND_PORT:-8088}:8080`, evitando conflito com o Termix na `8080`), API OpenZiti em `1280` e router em `3022`.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -183,7 +189,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_netmaker.py`: Testes específicos do Netmaker (imagens oficiais `gravitl/netmaker:v1.8.0` + `gravitl/netmaker-ui:v1.8.0` + `eclipse-mosquitto:2.0.23-openssl` + `caddy:2.11.9-alpine`, gateway único `8087 -> 80` com `route {}`, dependências `service_healthy`, `MASTER_KEY`/`MQ_PASSWORD` aleatórios, derivação de URL IPv4/IPv6 e `logo.jpg`).
 - `tests/test_frp.py`: Testes específicos do frp (imagem oficial `fatedier/frps:v0.72.1`, mapeamento `7500 -> 7500` e `FRP_BIND_PORT -> 7000/tcp`, validação TOML do `frps.toml` gerado com templates `.Envs`, `read_only: true` + `tmpfs: [/tmp]`, healthcheck `metricsServer /healthz`, credenciais `random` e `logo.jpg`).
 - `tests/test_nebula.py`: Testes específicos do Nebula (imagem oficial distroless `nebulaoss/nebula:1.12.0`, porta UDP `4242 -> 4242/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `read_only: true`, `no-new-privileges`, `tmpfs` `/var/run/nebula:mode=0755,uid=0,gid=0`, healthcheck nativo `nebula ctl`, snippet YAML validado e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-057`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_zrok.py`: Testes específicos do zrok (stack oficial `openziti/zrok2:2.0.12` + `ziti-controller`/`ziti-router:2.0.9` + `postgres:16.16-alpine` + `rabbitmq:3.13-management-alpine` autenticado, portas `18080` / `8088 -> 8080` / `1280` / `3022`, validação YAML de `ctrl.yaml` e `frontend.yaml`, wrapper SAN + `fd 3` + `setpriv` `2171`, segredos `random` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-058`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---
