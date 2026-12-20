@@ -1,0 +1,237 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  mq:
+    image: eclipse-mosquitto:2.0.23-openssl
+    container_name: "${MQ_CONTAINER_NAME:-netmaker-mq}"
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /mosquitto/config /mosquitto/data /mosquitto/log
+        cat <<'EOF' > /mosquitto/config/mosquitto.conf
+        per_listener_settings false
+        listener 8883
+        protocol websockets
+        allow_anonymous false
+
+        listener 1883
+        protocol websockets
+        allow_anonymous false
+
+        password_file /mosquitto/config/password.txt
+        persistence true
+        persistence_location /mosquitto/data/
+        EOF
+        umask 077
+        mosquitto_passwd -c -b /mosquitto/config/password.txt "$$MQ_USERNAME" "$$MQ_PASSWORD"
+        chmod 0600 /mosquitto/config/password.txt
+        exec /docker-entrypoint.sh /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+    volumes:
+      - ${APP_DATA_DIR}/data/mosquitto/data:/mosquitto/data
+      - ${APP_DATA_DIR}/data/mosquitto/log:/mosquitto/log
+    environment:
+      - TZ=${TZ}
+      - MQ_USERNAME=${MQ_USERNAME:-netmaker}
+      - MQ_PASSWORD=${MQ_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - tipi_main_network
+
+  netmaker:
+    image: gravitl/netmaker:v1.8.0
+    container_name: "${CONTAINER_NAME:-netmaker}"
+    restart: unless-stopped
+    depends_on:
+      mq:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        PUB_URL="$$NETMAKER_PUBLIC_URL"
+        [ -n "$$PUB_URL" ] || PUB_URL="http://127.0.0.1:8087"
+        PUB_URL="$${PUB_URL%/}"
+        SCHEME="$${PUB_URL%%://*}"
+        HOST_PORT="$${PUB_URL#*://}"
+        HOST_PORT="$${HOST_PORT%%/*}"
+        if [ "$$SCHEME" = "https" ]; then
+          WS_SCHEME="wss"
+          DEFAULT_PORT="443"
+        else
+          WS_SCHEME="ws"
+          DEFAULT_PORT="80"
+        fi
+        case "$$HOST_PORT" in
+          \[*\]:*)
+            HOST_ONLY="$${HOST_PORT%]:*}]"
+            API_CONN="$$HOST_PORT"
+            ;;
+          \[*\])
+            HOST_ONLY="$$HOST_PORT"
+            API_CONN="$$HOST_PORT:$$DEFAULT_PORT"
+            ;;
+          *:*)
+            HOST_ONLY="$${HOST_PORT%%:*}"
+            API_CONN="$$HOST_PORT"
+            ;;
+          *)
+            HOST_ONLY="$$HOST_PORT"
+            API_CONN="$$HOST_PORT:$$DEFAULT_PORT"
+            ;;
+        esac
+        [ -n "$$SERVER_NAME" ] || export SERVER_NAME="$$HOST_ONLY"
+        [ -n "$$SERVER_HTTP_HOST" ] || export SERVER_HTTP_HOST="$$HOST_ONLY"
+        [ -n "$$SERVER_API_CONN_STRING" ] || export SERVER_API_CONN_STRING="$$API_CONN"
+        [ -n "$$FRONTEND_URL" ] || export FRONTEND_URL="$$PUB_URL"
+        if [ -z "$$COREDNS_ADDR" ]; then
+          if [ -n "$$SERVER_HOST" ]; then
+            export COREDNS_ADDR="$$SERVER_HOST"
+          else
+            export COREDNS_ADDR="$$HOST_ONLY"
+          fi
+        fi
+        [ -n "$$BROKER_ENDPOINT" ] || export BROKER_ENDPOINT="$$WS_SCHEME://$$HOST_PORT"
+        exec ./netmaker
+    volumes:
+      - ${APP_DATA_DIR}/data/sqldata:/root/data
+      - ${APP_DATA_DIR}/data/dnsconfig:/root/config/dnsconfig
+    environment:
+      - TZ=${TZ}
+      - MASTER_KEY=${MASTER_KEY}
+      - MQ_USERNAME=${MQ_USERNAME:-netmaker}
+      - MQ_PASSWORD=${MQ_PASSWORD}
+      - DATABASE=sqlite
+      - API_PORT=8081
+      - REST_BACKEND=on
+      - DISABLE_REMOTE_IP_CHECK=on
+      - BROKER_TYPE=mosquitto
+      - SERVER_BROKER_ENDPOINT=ws://${MQ_CONTAINER_NAME:-netmaker-mq}:1883
+      - STUN_SERVERS=stun1.l.google.com:19302,stun2.l.google.com:19302,stun3.l.google.com:19302,stun4.l.google.com:19302
+      - NETMAKER_PUBLIC_URL
+      - SERVER_HOST
+      - BROKER_ENDPOINT
+      - CORS_ALLOWED_ORIGIN=${CORS_ALLOWED_ORIGIN:-*}
+      - DNS_MODE=${DNS_MODE:-on}
+      - DISPLAY_KEYS=${DISPLAY_KEYS:-on}
+      - TELEMETRY=${TELEMETRY:-off}
+      - VERBOSITY=${VERBOSITY:-1}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/api/server/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - tipi_main_network
+
+  netmaker-ui:
+    image: gravitl/netmaker-ui:v1.8.0
+    container_name: "${UI_CONTAINER_NAME:-netmaker-ui}"
+    restart: unless-stopped
+    depends_on:
+      netmaker:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        PUB_URL="$$NETMAKER_PUBLIC_URL"
+        [ -n "$$PUB_URL" ] || PUB_URL="http://127.0.0.1:8087"
+        export BACKEND_URL="$${PUB_URL%/}"
+        exec /docker-entrypoint.sh
+    environment:
+      - TZ=${TZ}
+      - NETMAKER_PUBLIC_URL
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - tipi_main_network
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: "${CADDY_CONTAINER_NAME:-netmaker-caddy}"
+    restart: unless-stopped
+    depends_on:
+      mq:
+        condition: service_healthy
+      netmaker:
+        condition: service_healthy
+      netmaker-ui:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /etc/caddy
+        cat <<'EOF' > /etc/caddy/Caddyfile
+        {
+            admin localhost:2019
+            auto_https off
+        }
+
+        :80 {
+            route {
+                @ws {
+                    header Connection *Upgrade*
+                    header Upgrade websocket
+                }
+                handle @ws {
+                    reverse_proxy http://{$MQ_INTERNAL_HOST}:{$MQ_INTERNAL_PORT}
+                }
+
+                handle /api/* {
+                    reverse_proxy http://{$NETMAKER_INTERNAL_HOST}:{$NETMAKER_INTERNAL_PORT}
+                }
+
+                handle /caddy-ping {
+                    respond "ok" 200
+                }
+
+                handle {
+                    reverse_proxy http://{$UI_INTERNAL_HOST}:{$UI_INTERNAL_PORT}
+                }
+            }
+        }
+        EOF
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports:
+      - "${APP_PORT}:80"
+    environment:
+      - TZ=${TZ}
+      - NETMAKER_INTERNAL_HOST=${CONTAINER_NAME:-netmaker}
+      - NETMAKER_INTERNAL_PORT=8081
+      - UI_INTERNAL_HOST=${UI_CONTAINER_NAME:-netmaker-ui}
+      - UI_INTERNAL_PORT=80
+      - MQ_INTERNAL_HOST=${MQ_CONTAINER_NAME:-netmaker-mq}
+      - MQ_INTERNAL_PORT=1883
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/caddy-ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 80
+
+networks:
+  tipi_main_network:
+    external: true

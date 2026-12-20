@@ -59,6 +59,7 @@ Tracker:
 - REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.23 best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
 - REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
 - REG-054: Pangolin must use official pinned fosrl/pangolin + traefik images in local mode without Gerbil, network_mode, or host 80/443 bindings, auto-generate valid config.yml/traefik YAML using PANGOLIN_INTERNAL_HOSTNAME, split /api/v1 -> 3000 and / -> 3002 on port 8086, mask SERVER_SECRET via random type, and avoid custom packages/workflows
+- REG-055: Netmaker must use official pinned gravitl/netmaker, gravitl/netmaker-ui, eclipse-mosquitto (websockets), and caddy images behind unified port 8087 -> 80 (no host 80/443 bindings), wait on service_healthy dependencies, hash MQTT credentials via mosquitto_passwd -c -b, preserve pass-through SERVER_HOST/BROKER_ENDPOINT/NETMAKER_PUBLIC_URL with safe IPv4/IPv6 URL derivation, enforce ordered Caddy route {} routing (@ws -> mq, /api/* -> netmaker, fallback -> ui), generate MASTER_KEY and MQ_PASSWORD via random type, and avoid custom packages/workflows
 """
 
 import re
@@ -1593,3 +1594,77 @@ def test_reg_054_pangolin_local_mode_official_images_and_traefik_split_routing(r
 
     assert not (repo_root / "packages" / "pangolin").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-pangolin.yml").exists()
+
+
+def test_reg_055_netmaker_official_unified_gateway_health_and_url_derivation(repo_root, get_app_config, get_app_compose):
+    """[REG-055] Netmaker must run official pinned gravitl/netmaker, gravitl/netmaker-ui,
+    eclipse-mosquitto:2.0.23-openssl, and caddy:2.11.9-alpine behind unified port 8087 -> 80
+    with no host 80/443 conflicts, ordered healthcheck startup, IPv4/IPv6 URL derivation,
+    random-generated MASTER_KEY and MQ_PASSWORD, and ordered Caddy route {} handling."""
+    cfg = get_app_config("netmaker")
+    compose = get_app_compose("netmaker")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^v\d+\.\d+\.\d+$", version), f"[REG-055] Expected vX.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 8087
+    assert cfg.get("port") not in {
+        get_app_config("termix")["port"],
+        get_app_config("headscale")["port"],
+        get_app_config("pangolin")["port"],
+    }
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["MASTER_KEY"]["type"] == "random"
+    assert fields["MQ_PASSWORD"]["type"] == "random"
+    assert fields["SERVER_HOST"]["required"] is False and "default" not in fields["SERVER_HOST"]
+    assert fields["BROKER_ENDPOINT"]["required"] is False and "default" not in fields["BROKER_ENDPOINT"]
+
+    services = compose["services"]
+    assert set(services.keys()) == {"mq", "netmaker", "netmaker-ui", "caddy"}
+    mq, nm, ui, caddy = services["mq"], services["netmaker"], services["netmaker-ui"], services["caddy"]
+
+    assert mq["image"] == "eclipse-mosquitto:2.0.23-openssl"
+    assert nm["image"] == f"gravitl/netmaker:{version}"
+    assert ui["image"] == f"gravitl/netmaker-ui:{version}"
+    assert caddy["image"] == "caddy:2.11.9-alpine"
+
+    assert [str(p) for p in caddy["ports"]] == ["${APP_PORT}:80"]
+    assert caddy["x-runtipi"] == {"is_main": True, "internal_port": 80}
+    assert all("ports" not in s and "links" not in s for s in (mq, nm, ui))
+
+    # Avoid startup crash (main.go exits if MQ is unreachable)
+    assert nm["depends_on"] == {"mq": {"condition": "service_healthy"}}
+    assert ui["depends_on"] == {"netmaker": {"condition": "service_healthy"}}
+    assert caddy["depends_on"] == {
+        "mq": {"condition": "service_healthy"},
+        "netmaker": {"condition": "service_healthy"},
+        "netmaker-ui": {"condition": "service_healthy"},
+    }
+
+    # Check safe credential hashing, offline-safe startup, and IPv6-safe URL parsing
+    mq_script = mq["entrypoint"][2]
+    assert 'mosquitto_passwd -c -b /mosquitto/config/password.txt "$$MQ_USERNAME" "$$MQ_PASSWORD"' in mq_script
+    assert "protocol websockets" in mq_script
+
+    nm_env = [str(e) for e in nm["environment"]]
+    assert "DISABLE_REMOTE_IP_CHECK=on" in nm_env
+    assert "SERVER_BROKER_ENDPOINT=ws://${MQ_CONTAINER_NAME:-netmaker-mq}:1883" in nm_env
+    assert "NETMAKER_PUBLIC_URL" in nm_env
+    assert "SERVER_HOST" in nm_env
+    assert "BROKER_ENDPOINT" in nm_env
+
+    nm_script = nm["entrypoint"][2]
+    assert "\\[*\\]:*)" in nm_script
+    assert '[ -n "$$BROKER_ENDPOINT" ] || export BROKER_ENDPOINT="$$WS_SCHEME://$$HOST_PORT"' in nm_script
+    assert 'export COREDNS_ADDR="$$SERVER_HOST"' in nm_script
+    assert 'export COREDNS_ADDR="$$HOST_ONLY"' in nm_script
+    assert "set -eu" not in nm_script
+
+    # Caddy must wrap handlers in route {} so @ws runs before /api/* and UI fallback
+    caddy_script = caddy["entrypoint"][2]
+    assert "auto_https off" in caddy_script
+    assert "route {" in caddy_script
+    assert caddy_script.index("handle @ws") < caddy_script.index("handle /api/*") < caddy_script.index("handle {")
+
+    assert not (repo_root / "packages" / "netmaker").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-netmaker.yml").exists()

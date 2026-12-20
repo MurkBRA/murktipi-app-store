@@ -1,0 +1,176 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "netmaker",
+  "name": "Netmaker",
+  "port": 8087,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Self-hosted WireGuard mesh VPN and virtual network automation platform running official gravitl/netmaker:v1.8.0, gravitl/netmaker-ui:v1.8.0, eclipse-mosquitto:2.0.23-openssl, and caddy:2.11.9-alpine behind a single unified port 8087 (no host 80/443 conflicts), with SQLite persistence and auto-generated credentials.",
+  "short_desc": "WireGuard mesh VPN and network automation",
+  "author": "Gravitl",
+  "tipi_version": 1,
+  "version": "v1.8.0",
+  "source": "https://github.com/gravitl/netmaker",
+  "website": "https://netmaker.io",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "random",
+      "label": "MASTER_KEY",
+      "hint": "Global master key used for Netmaker REST API and nmctl administration. Auto-generated on install.",
+      "min": 32,
+      "env_variable": "MASTER_KEY",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "MQ_USERNAME",
+      "hint": "Username configured on the bundled Mosquitto MQTT broker. Defaults to netmaker.",
+      "placeholder": "netmaker",
+      "env_variable": "MQ_USERNAME",
+      "default": "netmaker",
+      "required": false
+    },
+    {
+      "type": "random",
+      "label": "MQ_PASSWORD",
+      "hint": "Password configured on the bundled Mosquitto MQTT broker. Auto-generated on install.",
+      "min": 32,
+      "env_variable": "MQ_PASSWORD",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "NETMAKER_PUBLIC_URL",
+      "hint": "Base URL used to access Netmaker from your browser (without trailing slash). Drives the UI backend URL, API connection string, and default MQTT WebSocket endpoint.",
+      "placeholder": "https://netmaker.yourdomain.com",
+      "regex": "^https?://[A-Za-z0-9._:/\\[\\]-]+$",
+      "pattern_error": "Must start with http:// or https:// and contain only valid URL characters.",
+      "env_variable": "NETMAKER_PUBLIC_URL",
+      "default": "http://127.0.0.1:8087",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "SERVER_HOST",
+      "hint": "Public IP address or hostname advertised for CoreDNS. Leave blank to derive the host from NETMAKER_PUBLIC_URL.",
+      "placeholder": "203.0.113.10",
+      "env_variable": "SERVER_HOST",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "BROKER_ENDPOINT",
+      "hint": "Custom public MQTT WebSocket endpoint advertised to netclient nodes. Leave blank to derive ws:// or wss:// from NETMAKER_PUBLIC_URL.",
+      "placeholder": "wss://broker.yourdomain.com",
+      "env_variable": "BROKER_ENDPOINT",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "CORS_ALLOWED_ORIGIN",
+      "hint": "Comma-separated browser origins allowed to call the Netmaker API. Defaults to *.",
+      "placeholder": "*",
+      "env_variable": "CORS_ALLOWED_ORIGIN",
+      "default": "*",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "DNS_MODE",
+      "hint": "Enable private DNS host management for Netmaker nodes. Defaults to on.",
+      "env_variable": "DNS_MODE",
+      "default": "on",
+      "required": false,
+      "options": [
+        { "label": "on (Default)", "value": "on" },
+        { "label": "off", "value": "off" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "DISPLAY_KEYS",
+      "hint": "Keep enrollment keys visible in the dashboard until deleted instead of showing them once. Defaults to on.",
+      "env_variable": "DISPLAY_KEYS",
+      "default": "on",
+      "required": false,
+      "options": [
+        { "label": "on (Default)", "value": "on" },
+        { "label": "off", "value": "off" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "TELEMETRY",
+      "hint": "Send anonymous usage telemetry to Gravitl. Defaults to off.",
+      "env_variable": "TELEMETRY",
+      "default": "off",
+      "required": false,
+      "options": [
+        { "label": "off (Default)", "value": "off" },
+        { "label": "on", "value": "on" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "VERBOSITY",
+      "hint": "Server logging verbosity (0 lowest, 4 debug). Defaults to 1.",
+      "env_variable": "VERBOSITY",
+      "default": "1",
+      "required": false,
+      "options": [
+        { "label": "0", "value": "0" },
+        { "label": "1 (Default)", "value": "1" },
+        { "label": "2", "value": "2" },
+        { "label": "3", "value": "3" },
+        { "label": "4", "value": "4" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name for the Netmaker server. Default: netmaker (if left blank, falls back to netmaker).",
+      "placeholder": "netmaker",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "netmaker",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "ui_container_name",
+      "hint": "Custom Docker container name for the Netmaker web dashboard. Default: netmaker-ui (if left blank, falls back to netmaker-ui).",
+      "placeholder": "netmaker-ui",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "UI_CONTAINER_NAME",
+      "default": "netmaker-ui",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "mq_container_name",
+      "hint": "Custom Docker container name for the Mosquitto MQTT broker. Default: netmaker-mq (if left blank, falls back to netmaker-mq).",
+      "placeholder": "netmaker-mq",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "MQ_CONTAINER_NAME",
+      "default": "netmaker-mq",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "caddy_container_name",
+      "hint": "Custom Docker container name for the bundled Caddy gateway. Default: netmaker-caddy (if left blank, falls back to netmaker-caddy).",
+      "placeholder": "netmaker-caddy",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CADDY_CONTAINER_NAME",
+      "default": "netmaker-caddy",
+      "required": false
+    }
+  ]
+}
