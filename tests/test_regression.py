@@ -60,6 +60,7 @@ Tracker:
 - REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
 - REG-054: Pangolin must use official pinned fosrl/pangolin + traefik images in local mode without Gerbil, network_mode, or host 80/443 bindings, auto-generate valid config.yml/traefik YAML using PANGOLIN_INTERNAL_HOSTNAME, split /api/v1 -> 3000 and / -> 3002 on port 8086, mask SERVER_SECRET via random type, and avoid custom packages/workflows
 - REG-055: Netmaker must use official pinned gravitl/netmaker, gravitl/netmaker-ui, eclipse-mosquitto (websockets), and caddy images behind unified port 8087 -> 80 (no host 80/443 bindings), wait on service_healthy dependencies, hash MQTT credentials via mosquitto_passwd -c -b, preserve pass-through SERVER_HOST/BROKER_ENDPOINT/NETMAKER_PUBLIC_URL with safe IPv4/IPv6 URL derivation, enforce ordered Caddy route {} routing (@ws -> mq, /api/* -> netmaker, fallback -> ui), generate MASTER_KEY and MQ_PASSWORD via random type, and avoid custom packages/workflows
+- REG-056: Nebula must use official pinned nebulaoss/nebula:1.12.0 image (no custom package/workflow), expose UDP port 4242 via ${APP_PORT}:4242/udp with exposable: false, enable NET_ADMIN + /dev/net/tun + read_only + no-new-privileges, mount /var/run/nebula tmpfs strictly as mode=0755,uid=0,gid=0 (required by Nebula checkSocketDir), and use native distroless nebula ctl healthcheck
 - REG-057: frp must use official pinned fatedier/frps image (no custom package/workflow), expose dashboard port 7500 -> 7500 and TCP control port FRP_BIND_PORT -> 7000 (no host 80/443 bindings), auto-generate frps.toml with Go .Envs template placeholders (keeping secrets off disk and safe under quoting), run read_only with tmpfs /tmp for BusyBox ash heredocs, probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and FRP_DASHBOARD_PASSWORD via random type
 """
 
@@ -1669,6 +1670,49 @@ def test_reg_055_netmaker_official_unified_gateway_health_and_url_derivation(rep
 
     assert not (repo_root / "packages" / "netmaker").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-netmaker.yml").exists()
+
+
+def test_reg_056_nebula_official_distroless_udp_and_socket_dir(repo_root, get_app_config, get_app_compose):
+    """[REG-056] Nebula must use official pinned nebulaoss/nebula:1.12.0 matching config.json,
+    expose UDP 4242 with exposable=false, grant NET_ADMIN and /dev/net/tun on a read-only
+    no-new-privileges runtime, mount /var/run/nebula tmpfs with mode=0755,uid=0,gid=0 so
+    Nebula's strict checkSocketDir accepts it (default 1777 sticky tmpfs is rejected), and
+    use native /nebula ctl healthcheck (no shell exists in distroless image)."""
+    cfg = get_app_config("nebula")
+    compose = get_app_compose("nebula")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-056] Expected X.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 4242
+    assert cfg.get("exposable") is False
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert set(fields.keys()) == {"CONTAINER_NAME"}
+
+    services = compose["services"]
+    assert list(services.keys()) == ["nebula"]
+    nb = services["nebula"]
+    assert nb["image"] == f"nebulaoss/nebula:{version}"
+    assert nb.get("read_only") is True
+    assert nb.get("security_opt") == ["no-new-privileges:true"]
+    assert nb.get("cap_add") == ["NET_ADMIN"]
+    assert nb.get("devices") == ["/dev/net/tun:/dev/net/tun"]
+    assert nb.get("tmpfs") == ["/var/run/nebula:mode=0755,uid=0,gid=0"]
+    assert [str(p) for p in nb.get("ports", [])] == ["${APP_PORT}:4242/udp"]
+    assert nb.get("x-runtipi") == {"is_main": True, "internal_port": 4242}
+    assert nb.get("healthcheck", {}).get("test") == [
+        "CMD",
+        "/nebula",
+        "ctl",
+        "-config",
+        "/config/config.yml",
+        "version",
+    ]
+    assert nb.get("networks") == ["tipi_main_network"]
+    assert compose.get("networks") == {"tipi_main_network": {"external": True}}
+
+    assert not (repo_root / "packages" / "nebula").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-nebula.yml").exists()
 
 
 def test_reg_057_frp_official_pinned_env_template_and_healthz(repo_root, get_app_config, get_app_compose):

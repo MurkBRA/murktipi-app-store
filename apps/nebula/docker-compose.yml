@@ -1,0 +1,41 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  nebula:
+    image: nebulaoss/nebula:1.12.0
+    container_name: "${CONTAINER_NAME:-nebula}"
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    tmpfs:
+      - /var/run/nebula:mode=0755,uid=0,gid=0
+    command:
+      - -config
+      - /config/config.yml
+    ports:
+      - "${APP_PORT}:4242/udp"
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/config
+    environment:
+      - TZ=${TZ}
+    healthcheck:
+      test: ["CMD", "/nebula", "ctl", "-config", "/config/config.yml", "version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 4242
+
+networks:
+  tipi_main_network:
+    external: true

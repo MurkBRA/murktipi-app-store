@@ -133,6 +133,12 @@ Servidor oficial **Fast Reverse Proxy** (**frps** `fatedier/frps:v0.72.1`, image
 - **Zero-Config sem Segredos em Disco:** Gera `FRP_AUTH_TOKEN` e `FRP_DASHBOARD_PASSWORD` automaticamente (`type: "random"`) e cria `${APP_DATA_DIR}/data/config/frps.toml` no primeiro boot usando templates nativos `{{ .Envs.* }}` do frp (preservando edições avançadas posteriores como KCP/QUIC, `allowPorts`, `vhostHTTPPort`, TLS ou OIDC).
 - **Runtime Endurecido & Healthcheck Moderno:** Executa com filesystem `read_only: true`, `tmpfs` em `/tmp`, `FRP_SUBDOMAIN_HOST` pass-through, `FRP_TLS_FORCE` opcional e healthcheck no listener dedicado `metricsServer` (`http://127.0.0.1:7501/healthz`).
 
+### 17. 🕸️ [Nebula](apps/nebula)
+Rede overlay peer-to-peer criptografada e escalável (**Nebula** `nebulaoss/nebula:1.12.0`, imagem oficial multi-arch `amd64`/`arm64` contendo `/nebula` e `/nebula-cert`), conectando dispositivos e servidores através de túneis autenticados por certificados PKI e grupos de segurança.
+
+- **Runtime Oficial & Endurecido:** Expõe `${APP_PORT}:4242/udp` (`exposable: false`, já que o tráfego é UDP), com `NET_ADMIN`, `/dev/net/tun`, filesystem `read_only: true`, `no-new-privileges:true`, `tmpfs` em `/var/run/nebula` com `mode=0755,uid=0,gid=0` (exigido pelo `checkSocketDir` do Nebula) e healthcheck nativo `nebula ctl -config /config/config.yml version`.
+- **Configuração Limpa:** Persiste `config.yml`, `ca.crt`, `host.crt` e `host.key` em `${APP_DATA_DIR}/data/config:/config` (com guia de criação via `/nebula-cert` na descrição do app) e expõe apenas `CONTAINER_NAME` opcional (`nebula`).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -176,6 +182,7 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_pangolin.py`: Testes específicos do Pangolin (imagens oficiais `fosrl/pangolin:1.28.3` + `traefik:v3.7.23` em modo local sem Gerbil/`network_mode`, roteamento `/api/v1 -> 3000` e `/ -> 3002` na porta `8086`, validação YAML dos heredocs gerados no primeiro boot, `SERVER_SECRET` aleatório e `logo.jpg`).
 - `tests/test_netmaker.py`: Testes específicos do Netmaker (imagens oficiais `gravitl/netmaker:v1.8.0` + `gravitl/netmaker-ui:v1.8.0` + `eclipse-mosquitto:2.0.23-openssl` + `caddy:2.11.9-alpine`, gateway único `8087 -> 80` com `route {}`, dependências `service_healthy`, `MASTER_KEY`/`MQ_PASSWORD` aleatórios, derivação de URL IPv4/IPv6 e `logo.jpg`).
 - `tests/test_frp.py`: Testes específicos do frp (imagem oficial `fatedier/frps:v0.72.1`, mapeamento `7500 -> 7500` e `FRP_BIND_PORT -> 7000/tcp`, validação TOML do `frps.toml` gerado com templates `.Envs`, `read_only: true` + `tmpfs: [/tmp]`, healthcheck `metricsServer /healthz`, credenciais `random` e `logo.jpg`).
+- `tests/test_nebula.py`: Testes específicos do Nebula (imagem oficial distroless `nebulaoss/nebula:1.12.0`, porta UDP `4242 -> 4242/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `read_only: true`, `no-new-privileges`, `tmpfs` `/var/run/nebula:mode=0755,uid=0,gid=0`, healthcheck nativo `nebula ctl`, snippet YAML validado e `logo.jpg`).
 - `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-057`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
