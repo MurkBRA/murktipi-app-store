@@ -1,0 +1,69 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  easytier:
+    image: easytier/easytier:v2.7.1
+    container_name: "${CONTAINER_NAME:-easytier}"
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    entrypoint:
+      - /sbin/tini
+      - --
+      - sh
+      - -c
+      - |
+        set -eu
+        set -- \
+          --db /data/et.db \
+          --api-server-addr 0.0.0.0 \
+          --api-server-port 11211 \
+          --config-server-port 22020 \
+          --config-server-protocol "$${EASYTIER_CONFIG_PROTOCOL:-udp}" \
+          --console-log-level "$${EASYTIER_LOG_LEVEL:-info}"
+        if [ "$${EASYTIER_DISABLE_REGISTRATION:-false}" = "true" ]; then
+          set -- "$$@" --disable-registration
+        fi
+        if [ "$${EASYTIER_ALLOW_AUTO_CREATE_USER:-false}" = "true" ]; then
+          set -- "$$@" --allow-auto-create-user
+        fi
+        if [ -n "$${EASYTIER_GATEWAY_PEER_URL:-}" ]; then
+          set -- "$$@" --gateway-peer-url "$${EASYTIER_GATEWAY_PEER_URL}"
+          if [ "$${EASYTIER_GATEWAY_RELAY_DATA:-false}" = "true" ]; then
+            set -- "$$@" --gateway-relay-data
+          fi
+        fi
+        exec /usr/local/bin/easytier-web-embed "$$@"
+    ports:
+      - "${APP_PORT}:11211"
+      - "${EASYTIER_CONFIG_PORT:-22020}:22020/udp"
+      - "${EASYTIER_CONFIG_PORT:-22020}:22020/tcp"
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    environment:
+      - TZ=${TZ}
+      - EASYTIER_CONFIG_PROTOCOL=${EASYTIER_CONFIG_PROTOCOL:-udp}
+      - EASYTIER_DISABLE_REGISTRATION=${EASYTIER_DISABLE_REGISTRATION:-false}
+      - EASYTIER_ALLOW_AUTO_CREATE_USER=${EASYTIER_ALLOW_AUTO_CREATE_USER:-false}
+      - EASYTIER_GATEWAY_PEER_URL
+      - EASYTIER_GATEWAY_RELAY_DATA=${EASYTIER_GATEWAY_RELAY_DATA:-false}
+      - EASYTIER_LOG_LEVEL=${EASYTIER_LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:11211/api_meta.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 11211
+
+networks:
+  tipi_main_network:
+    external: true

@@ -1,0 +1,100 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "easytier",
+  "name": "EasyTier",
+  "port": 11211,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Decentralized, encrypted mesh VPN web console and configuration delivery server running the official easytier/easytier:v2.7.1 image (easytier-web-embed), featuring a same-origin web dashboard and REST API on port 11211, node config server on port 22020 (UDP/TCP/WS), optional built-in Gateway mode, persistent SQLite storage, read-only root filesystem, and health checks.",
+  "short_desc": "Decentralized mesh VPN web console and config server",
+  "author": "EasyTier",
+  "tipi_version": 1,
+  "version": "v2.7.1",
+  "source": "https://github.com/EasyTier/EasyTier",
+  "website": "https://easytier.cn/en/",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "number",
+      "label": "EASYTIER_CONFIG_PORT",
+      "hint": "Host port mapped to container port 22020 (UDP and TCP) for easytier-core config-server and optional gateway connections. Defaults to 22020.",
+      "placeholder": "22020",
+      "env_variable": "EASYTIER_CONFIG_PORT",
+      "default": 22020,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "EASYTIER_CONFIG_PROTOCOL",
+      "hint": "Transport protocol used by the config delivery server (--config-server-protocol). Defaults to udp.",
+      "env_variable": "EASYTIER_CONFIG_PROTOCOL",
+      "default": "udp",
+      "required": false,
+      "options": [
+        { "label": "udp (Default)", "value": "udp" },
+        { "label": "tcp", "value": "tcp" },
+        { "label": "ws", "value": "ws" }
+      ]
+    },
+    {
+      "type": "boolean",
+      "label": "EASYTIER_DISABLE_REGISTRATION",
+      "hint": "Disable new user registration in the web UI (--disable-registration). Set to true after creating your account. Defaults to false.",
+      "env_variable": "EASYTIER_DISABLE_REGISTRATION",
+      "default": false,
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "EASYTIER_ALLOW_AUTO_CREATE_USER",
+      "hint": "Auto-create local accounts when an easytier-core client connects with an unknown username (--allow-auto-create-user). Defaults to false.",
+      "env_variable": "EASYTIER_ALLOW_AUTO_CREATE_USER",
+      "default": false,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "EASYTIER_GATEWAY_PEER_URL",
+      "hint": "Optional public peer URL (for example udp://vpn.yourdomain.com:22020 or tcp://vpn.yourdomain.com:22020) to enable built-in central network Gateway mode (no_tun). Scheme must match EASYTIER_CONFIG_PROTOCOL (ws or wss for ws). Leave blank to disable.",
+      "placeholder": "udp://vpn.yourdomain.com:22020",
+      "env_variable": "EASYTIER_GATEWAY_PEER_URL",
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "EASYTIER_GATEWAY_RELAY_DATA",
+      "hint": "Allow the built-in Gateway to relay mesh traffic when EASYTIER_GATEWAY_PEER_URL is configured (--gateway-relay-data). Defaults to false.",
+      "env_variable": "EASYTIER_GATEWAY_RELAY_DATA",
+      "default": false,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "EASYTIER_LOG_LEVEL",
+      "hint": "Console logging verbosity (--console-log-level). Defaults to info.",
+      "env_variable": "EASYTIER_LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" },
+        { "label": "trace", "value": "trace" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: easytier (if left blank, falls back to easytier).",
+      "placeholder": "easytier",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "easytier",
+      "required": false
+    }
+  ]
+}

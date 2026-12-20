@@ -63,6 +63,7 @@ Tracker:
 - REG-056: Nebula must use official pinned nebulaoss/nebula:1.12.0 image (no custom package/workflow), expose UDP port 4242 via ${APP_PORT}:4242/udp with exposable: false, enable NET_ADMIN + /dev/net/tun + read_only + no-new-privileges, mount /var/run/nebula tmpfs strictly as mode=0755,uid=0,gid=0 (required by Nebula checkSocketDir), and use native distroless nebula ctl healthcheck
 - REG-057: frp must use official pinned fatedier/frps image (no custom package/workflow), expose dashboard port 7500 -> 7500 and TCP control port FRP_BIND_PORT -> 7000 (no host 80/443 bindings), auto-generate frps.toml with Go .Envs template placeholders (keeping secrets off disk and safe under quoting), run read_only with tmpfs /tmp for BusyBox ash heredocs, probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and FRP_DASHBOARD_PASSWORD via random type
 - REG-058: zrok must use official pinned openziti/zrok2, ziti-controller, ziti-router, postgres, and rabbitmq images (no custom package/workflow), bind controller on 18080 and frontend on 8088 -> 8080 (avoiding Termix port 8080), keep strict tipi_main_network without aliases, target container names internally, add internal DNS SAN to ziti-controller with fd 3 + setpriv 2171 drop, chown /ziti-router to 2171, authenticate RabbitMQ (no guest:guest on shared network), keep endpoint: unindented for step_dynamic_proxy_controller, and auto-generate all secrets via random type
+- REG-059: EasyTier must use official pinned easytier/easytier:v2.7.1 image (not stale :latest, no custom package/workflow) running easytier-web-embed on port 11211 (same-origin, omitting --api-host) and config-server port 22020 (UDP and TCP), run read_only + no-new-privileges + /tmp tmpfs without NET_ADMIN/TUN, guard clap v4 boolean flags and optional EASYTIER_GATEWAY_PEER_URL via $$ shell escaping, and probe /api_meta.js for health checks
 """
 
 import re
@@ -1821,6 +1822,56 @@ def test_reg_058_zrok_official_stack_san_wrapper_and_authenticated_amqp(repo_roo
 
     assert not (repo_root / "packages" / "zrok").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-zrok.yml").exists()
+
+
+def test_reg_059_easytier_official_pinned_web_embed_and_clap_guards(repo_root, get_app_config, get_app_compose):
+    """[REG-059] EasyTier must pin official easytier/easytier:v2.7.1 (Docker Hub :latest lags at v2.6.4),
+    run easytier-web-embed with same-origin /api_meta.js (no --api-host override), map 11211 and both
+    22020/udp + 22020/tcp so udp/tcp/ws config protocols work, stay hardened (read_only, no-new-privileges,
+    tmpfs /tmp, no NET_ADMIN/TUN), and guard clap v4 boolean flags and optional Url env vars with $$."""
+    cfg = get_app_config("easytier")
+    compose = get_app_compose("easytier")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^v\d+\.\d+\.\d+$", version), f"[REG-059] Expected vX.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 11211
+    assert cfg.get("exposable") is True
+
+    services = compose["services"]
+    assert list(services.keys()) == ["easytier"]
+    svc = services["easytier"]
+    assert svc["image"] == f"easytier/easytier:{version}"
+    assert svc.get("read_only") is True
+    assert svc.get("security_opt") == ["no-new-privileges:true"]
+    assert svc.get("tmpfs") == ["/tmp"]
+    assert "cap_add" not in svc and "devices" not in svc and "privileged" not in svc
+    assert [str(p) for p in svc.get("ports", [])] == [
+        "${APP_PORT}:11211",
+        "${EASYTIER_CONFIG_PORT:-22020}:22020/udp",
+        "${EASYTIER_CONFIG_PORT:-22020}:22020/tcp",
+    ]
+    assert svc.get("x-runtipi") == {"is_main": True, "internal_port": 11211}
+    assert svc.get("healthcheck", {}).get("test") == [
+        "CMD",
+        "wget",
+        "-q",
+        "-O",
+        "/dev/null",
+        "http://127.0.0.1:11211/api_meta.js",
+    ]
+
+    ep = svc["entrypoint"]
+    assert ep[:4] == ["/sbin/tini", "--", "sh", "-c"]
+    script = ep[4]
+    assert "--api-host" not in script
+    assert "--disable-registration=" not in script
+    assert "--allow-auto-create-user=" not in script
+    assert "--gateway-relay-data=" not in script
+    assert 'if [ -n "$${EASYTIER_GATEWAY_PEER_URL:-}" ]; then' in script
+    assert 'exec /usr/local/bin/easytier-web-embed "$$@"' in script
+
+    assert not (repo_root / "packages" / "easytier").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-easytier.yml").exists()
 
 
 

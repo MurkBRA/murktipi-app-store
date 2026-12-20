@@ -145,6 +145,12 @@ Plataforma self-hosted de túneis e compartilhamento zero-trust baseada em **Ope
 - **Provisionamento Automático & Segredos Aleatórios:** Gera `ZROK2_ADMIN_TOKEN`, `ZITI_PWD`, `ZROK2_DB_PASSWORD` e `RABBITMQ_PASSWORD` automaticamente (`type: "random"`), inicializa PKI OpenZiti com SAN interno para chamadas container-a-container via `tipi_main_network`, registra o edge router, executa o bootstrap do `zrok2`, cria o namespace público padrão e autentica o RabbitMQ sem `guest:guest`.
 - **Portas Compatíveis com Runtipi:** Expõe API e console web do controller em `18080` (`${APP_PORT}:18080`), frontend dinâmico wildcard em `8088` (`${ZROK2_FRONTEND_PORT:-8088}:8080`, evitando conflito com o Termix na `8080`), API OpenZiti em `1280` e router em `3022`.
 
+### 19. [EasyTier](apps/easytier)
+Console web e servidor de configuração self-hosted para redes VPN mesh descentralizadas (**EasyTier** `easytier/easytier:v2.7.1`, executando `easytier-web-embed`, imagem oficial multi-arch `amd64`/`arm64`).
+
+- **Console Web & API Same-Origin:** Expõe o painel e a API REST na porta `11211` (`${APP_PORT}:11211`, `exposable: true`) sem `--api-host` fixo (servindo `/api_meta.js` same-origin em IPs locais e atrás de proxy reverso HTTPS) e servidor de configuração na porta `22020` (UDP e TCP, suportando `udp`, `tcp` e `ws`).
+- **Runtime Endurecido & Gateway Opcional:** Executa com filesystem `read_only: true`, `no-new-privileges:true`, `tmpfs` em `/tmp`, persistência SQLite em `${APP_DATA_DIR}/data:/data` (`/data/et.db`), healthcheck em `/api_meta.js` e modo Gateway central opcional via `EASYTIER_GATEWAY_PEER_URL` (sem exigir `NET_ADMIN` nem `/dev/net/tun`).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -190,7 +196,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_frp.py`: Testes específicos do frp (imagem oficial `fatedier/frps:v0.72.1`, mapeamento `7500 -> 7500` e `FRP_BIND_PORT -> 7000/tcp`, validação TOML do `frps.toml` gerado com templates `.Envs`, `read_only: true` + `tmpfs: [/tmp]`, healthcheck `metricsServer /healthz`, credenciais `random` e `logo.jpg`).
 - `tests/test_nebula.py`: Testes específicos do Nebula (imagem oficial distroless `nebulaoss/nebula:1.12.0`, porta UDP `4242 -> 4242/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `read_only: true`, `no-new-privileges`, `tmpfs` `/var/run/nebula:mode=0755,uid=0,gid=0`, healthcheck nativo `nebula ctl`, snippet YAML validado e `logo.jpg`).
 - `tests/test_zrok.py`: Testes específicos do zrok (stack oficial `openziti/zrok2:2.0.12` + `ziti-controller`/`ziti-router:2.0.9` + `postgres:16.16-alpine` + `rabbitmq:3.13-management-alpine` autenticado, portas `18080` / `8088 -> 8080` / `1280` / `3022`, validação YAML de `ctrl.yaml` e `frontend.yaml`, wrapper SAN + `fd 3` + `setpriv` `2171`, segredos `random` e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-058`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_easytier.py`: Testes específicos do EasyTier (imagem oficial `easytier/easytier:v2.7.1` executando `easytier-web-embed`, portas `11211` e `22020/udp` + `22020/tcp`, `read_only: true` + `no-new-privileges` + `tmpfs: [/tmp]`, guardas de flags `clap` v4 e `EASYTIER_GATEWAY_PEER_URL` com escape `$$`, healthcheck `/api_meta.js`, documentação dos campos e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-059`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---
