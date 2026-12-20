@@ -163,6 +163,12 @@ Plataforma open-source de rede overlay **Zero-Trust** (**OpenZiti** `openziti/zi
 - **Provisionamento Automático & SANs FQDN/IPv4:** Gera `ZITI_PWD` automaticamente (`type: "random"`), inicializa a PKI do cluster com `fd 3` e `setpriv` (`2171:2171`), classifica automaticamente endereços IPv4/FQDN em `--ip`/`--dns` (incluindo `ZITI_ROUTER_IP_OVERRIDE` no router e `ZITI_INTERNAL_HOSTNAME` no controller), renova certificados `server` e `client` no restart e cria/matricula o edge router automaticamente.
 - **Portas & TLS Nativo:** Expõe controller/ZAC na porta `1280` (`${APP_PORT}:${APP_PORT}`, `exposable: false` devido ao TLS/mTLS + ALPN nativo) e edge router em `3022` (`${ZITI_ROUTER_PORT:-3022}:${ZITI_ROUTER_PORT:-3022}`), permitindo coexistir com o **zrok** ao ajustar `APP_PORT` e `ZITI_ROUTER_PORT`.
 
+### 22. 🔥 [Firezone](apps/firezone)
+Gateway oficial de acesso **Zero-Trust** baseado em **WireGuard** (**Firezone Gateway** `ghcr.io/firezone/gateway:1.6.7`, imagem oficial multi-arch `amd64`/`arm64`), conectando sua rede ao control plane do Firezone (US Cloud, EU Cloud ou endpoint compatível) sem wrappers ou containers auxiliares.
+
+- **Runtime Oficial & NAT Masquerading:** Concede `NET_ADMIN`, monta `/dev/net/tun`, aplica `no-new-privileges:true` e os 5 `sysctls` IPv4/IPv6 exigidos pelo Firezone para criar `tun-firezone` com masquerading (`100.64.0.0/11` e `fd00:2021:1111::/107`), expõe a porta UDP padrão `52625` (`${APP_PORT}:52625/udp`, `exposable: false`) e persiste `gateway_id` e `flow_logs` em `${APP_DATA_DIR}/data:/var/lib/firezone`.
+- **Healthcheck em Loopback & Guardas `clap`:** Restringe `HEALTH_CHECK_ADDR` a `127.0.0.1:8080`, verifica simultaneamente a interface `tun-firezone` e `/healthz`, e protege variáveis tipadas (`FIREZONE_API_URL`, `FIREZONE_LOG_FORMAT`, `RUST_LOG`, `FIREZONE_NO_TELEMETRY`) contra strings vazias via `${VAR:-default}`.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -211,7 +217,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_easytier.py`: Testes específicos do EasyTier (imagem oficial `easytier/easytier:v2.7.1` executando `easytier-web-embed`, portas `11211` e `22020/udp` + `22020/tcp`, `read_only: true` + `no-new-privileges` + `tmpfs: [/tmp]`, guardas de flags `clap` v4 e `EASYTIER_GATEWAY_PEER_URL` com escape `$$`, healthcheck `/api_meta.js`, documentação dos campos e `logo.jpg`).
 - `tests/test_defguard.py`: Testes específicos do Defguard (stack oficial `defguard:2.2.1`, `defguard-proxy:2.2.1`, `gateway:2.2.0` e `postgres:18.7-alpine` em `/var/lib/postgresql`, portas `8000` / `8089 -> 8080` / `51820/udp`, auto-adoção dinâmica `DEFGUARD_ADOPT_EDGE`/`DEFGUARD_ADOPT_GATEWAY`, senha aleatória `DEFGUARD_DB_PASSWORD`, healthchecks `/dev/tcp` sem deadlock e `logo.jpg`).
 - `tests/test_openziti.py`: Testes específicos do OpenZiti (stack oficial `openziti/ziti-controller:2.0.9` + `openziti/ziti-router:2.0.9` com ZAC embutido em `/zac/`, porta `1280` com `exposable: false` e `ZITI_ROUTER_PORT` `3022`, regex FQDN/IPv4, SANs dinâmicos + `ZITI_ROUTER_IP_OVERRIDE`, detecção `.cert` + match exato no `router-init`, escape `$$` nos entrypoints, senha `random` `ZITI_PWD` e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-061`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_firezone.py`: Testes específicos do Firezone (imagem oficial `ghcr.io/firezone/gateway:1.6.7`, porta UDP `52625 -> 52625/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `no-new-privileges:true`, 5 `sysctls` IPv4/IPv6, persistência `/var/lib/firezone`, `HEALTH_CHECK_ADDR=127.0.0.1:8080`, healthcheck `tun-firezone` + `/healthz`, guardas `${VAR:-default}` para `clap` v4 e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-062`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

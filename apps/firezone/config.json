@@ -1,0 +1,86 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "firezone",
+  "name": "Firezone",
+  "port": 52625,
+  "available": true,
+  "categories": ["network", "security", "utilities"],
+  "description": "Zero-trust WireGuard access Gateway running the official multi-arch ghcr.io/firezone/gateway:1.6.7 image (AMD64/ARM64), connecting your Site to the Firezone control plane (US/EU cloud or compatible endpoint) with NET_ADMIN, /dev/net/tun, IPv4/IPv6 forwarding and NAT masquerading, persistent /var/lib/firezone state, loopback-only health checks, and UDP port 52625.",
+  "short_desc": "Zero-trust WireGuard access Gateway (Firezone)",
+  "author": "Firezone",
+  "tipi_version": 1,
+  "version": "1.6.7",
+  "source": "https://github.com/firezone/firezone",
+  "website": "https://www.firezone.dev",
+  "exposable": false,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "password",
+      "label": "FIREZONE_TOKEN",
+      "hint": "Gateway token from your Firezone Admin Portal (Sites -> your Site -> Deploy a Gateway -> Docker). Supports a raw token string or a token file path mounted inside the container.",
+      "env_variable": "FIREZONE_TOKEN",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "FIREZONE_API_URL",
+      "hint": "Firezone control plane WebSocket API URL. Default: wss://api.firezone.dev (US Cloud). Use wss://eu.api.firezone.dev for Firezone Cloud EU.",
+      "placeholder": "wss://api.firezone.dev",
+      "regex": "^wss?://[^\\s]+$",
+      "pattern_error": "Must be a valid ws:// or wss:// URL without spaces.",
+      "env_variable": "FIREZONE_API_URL",
+      "default": "wss://api.firezone.dev",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FIREZONE_ID",
+      "hint": "Optional unique identifier for this Gateway. Leave blank to auto-generate and persist one in /var/lib/firezone/gateway_id.",
+      "placeholder": "auto-generated",
+      "env_variable": "FIREZONE_ID",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FIREZONE_LOG_FORMAT",
+      "hint": "Log output format (human or json). Default: human.",
+      "env_variable": "FIREZONE_LOG_FORMAT",
+      "default": "human",
+      "required": false,
+      "options": [
+        { "label": "human (Default)", "value": "human" },
+        { "label": "json", "value": "json" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "RUST_LOG",
+      "hint": "Rust tracing log filter directive (for example info, debug, or info,tunnel=debug). Default: info.",
+      "placeholder": "info",
+      "env_variable": "RUST_LOG",
+      "default": "info",
+      "required": false
+    },
+    {
+      "type": "boolean",
+      "label": "FIREZONE_NO_TELEMETRY",
+      "hint": "Disable Sentry crash reporting telemetry. Default: false.",
+      "env_variable": "FIREZONE_NO_TELEMETRY",
+      "default": false,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: firezone (if left blank, falls back to firezone).",
+      "placeholder": "firezone",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "firezone",
+      "required": false
+    }
+  ]
+}

@@ -1989,3 +1989,76 @@ def test_reg_061_openziti_official_stack_ip_san_and_double_dollar_escaping(repo_
     assert not (repo_root / ".github" / "workflows" / "docker-openziti.yml").exists()
 
 
+def test_reg_062_firezone_official_gateway_clap_defaults_and_loopback_health(repo_root, get_app_config, get_app_compose):
+    """[REG-062] Firezone must run official pinned multi-arch ghcr.io/firezone/gateway:1.6.7
+    matching config.json, expose UDP 52625 (DEFAULT_LISTEN_PORT) with exposable=false, grant
+    NET_ADMIN, /dev/net/tun, no-new-privileges:true, and all 5 IPv4/IPv6 forwarding sysctls,
+    persist /var/lib/firezone for gateway_id and flow_logs, guard typed clap v4 env vars against
+    empty strings with ${VAR:-default}, bind HEALTH_CHECK_ADDR to 127.0.0.1:8080, and check both
+    tun-firezone and /healthz in the healthcheck."""
+    cfg = get_app_config("firezone")
+    compose = get_app_compose("firezone")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-062] Expected X.Y.Z tag, got '{version}'"
+    assert cfg.get("port") == 52625
+    assert cfg.get("exposable") is False
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["FIREZONE_TOKEN"]["type"] == "password"
+    assert fields["FIREZONE_TOKEN"]["required"] is True
+    assert "default" not in fields["FIREZONE_TOKEN"]
+    assert fields["FIREZONE_NO_TELEMETRY"]["type"] == "boolean"
+    assert fields["FIREZONE_NO_TELEMETRY"]["default"] is False
+    assert fields["FIREZONE_API_URL"]["default"] == "wss://api.firezone.dev"
+    assert "options" not in fields["FIREZONE_API_URL"]
+
+    services = compose["services"]
+    assert list(services.keys()) == ["firezone"]
+    fz = services["firezone"]
+    assert fz["image"] == f"ghcr.io/firezone/gateway:{version}"
+    assert fz["security_opt"] == ["no-new-privileges:true"]
+    assert fz["cap_add"] == ["NET_ADMIN"]
+    assert fz["devices"] == ["/dev/net/tun:/dev/net/tun"]
+    assert "privileged" not in fz and "network_mode" not in fz
+    assert [str(p) for p in fz["ports"]] == ["${APP_PORT}:52625/udp"]
+    assert fz["x-runtipi"] == {"is_main": True, "internal_port": 52625}
+    assert [str(v) for v in fz["volumes"]] == ["${APP_DATA_DIR}/data:/var/lib/firezone"]
+    assert fz["sysctls"] == [
+        "net.ipv4.ip_forward=1",
+        "net.ipv4.conf.all.src_valid_mark=1",
+        "net.ipv6.conf.all.disable_ipv6=0",
+        "net.ipv6.conf.all.forwarding=1",
+        "net.ipv6.conf.default.forwarding=1",
+    ]
+
+    env = [str(e) for e in fz["environment"]]
+    for expected in (
+        "FIREZONE_TOKEN=${FIREZONE_TOKEN}",
+        "FIREZONE_API_URL=${FIREZONE_API_URL:-wss://api.firezone.dev}",
+        "FIREZONE_ID=${FIREZONE_ID:-}",
+        "FIREZONE_LISTEN_PORT=52625",
+        "HEALTH_CHECK_ADDR=127.0.0.1:8080",
+        "FIREZONE_LOG_FORMAT=${FIREZONE_LOG_FORMAT:-human}",
+        "RUST_LOG=${RUST_LOG:-info}",
+        "FIREZONE_NO_TELEMETRY=${FIREZONE_NO_TELEMETRY:-false}",
+    ):
+        assert expected in env, f"[REG-062] Missing or unguarded env entry: {expected}"
+
+    assert fz["healthcheck"]["test"] == [
+        "CMD-SHELL",
+        "ip link | grep -q tun-firezone && curl -fsS http://127.0.0.1:8080/healthz >/dev/null",
+    ]
+    assert fz["networks"] == ["tipi_main_network"]
+    assert compose["networks"] == {"tipi_main_network": {"external": True}}
+
+    assert not (repo_root / "packages" / "firezone").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-firezone.yml").exists()
+
+
+
+
+
+
+
+
