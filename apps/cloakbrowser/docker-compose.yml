@@ -1,0 +1,41 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  cloakbrowser:
+    image: cloakhq/cloakbrowser:0.8.1
+    container_name: "${CONTAINER_NAME:-cloakbrowser}"
+    restart: unless-stopped
+    mem_limit: 2g
+    memswap_limit: 2g
+    shm_size: "${SHM_SIZE:-2g}"
+    environment:
+      - TZ=${TZ}
+      - CLOAKBROWSER_LICENSE_KEY=${CLOAKBROWSER_LICENSE_KEY}
+      - CLOAKBROWSER_RELEASE_CHANNEL=${CLOAKBROWSER_RELEASE_CHANNEL:-stable}
+      - CLOAKSERVE_IDLE_TIMEOUT=${CLOAKSERVE_IDLE_TIMEOUT:-300}
+    command:
+      - cloakserve
+      - --fingerprint-allow-3p-cookies
+      - --data-dir=/profiles
+      - --keep-profiles
+    ports:
+      - "${APP_PORT}:9222"
+    volumes:
+      - ${APP_DATA_DIR}/data/profiles:/profiles
+      - ${APP_DATA_DIR}/data/cache:/root/.cloakbrowser
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9222/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 9222
+
+networks:
+  tipi_main_network:
+    external: true

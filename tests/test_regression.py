@@ -64,6 +64,7 @@ Tracker:
 - REG-057: frp must use official pinned fatedier/frps image (no custom package/workflow), expose dashboard port 7500 -> 7500 and TCP control port FRP_BIND_PORT -> 7000 (no host 80/443 bindings), auto-generate frps.toml with Go .Envs template placeholders (keeping secrets off disk and safe under quoting), run read_only with tmpfs /tmp for BusyBox ash heredocs, probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and FRP_DASHBOARD_PASSWORD via random type
 - REG-058: zrok must use official pinned openziti/zrok2, ziti-controller, ziti-router, postgres, and rabbitmq images (no custom package/workflow), bind controller on 18080 and frontend on 8088 -> 8080 (avoiding Termix port 8080), keep strict tipi_main_network without aliases, target container names internally, add internal DNS SAN to ziti-controller with fd 3 + setpriv 2171 drop, chown /ziti-router to 2171, authenticate RabbitMQ (no guest:guest on shared network), keep endpoint: unindented for step_dynamic_proxy_controller, and auto-generate all secrets via random type
 - REG-059: EasyTier must use official pinned easytier/easytier:v2.7.1 image (not stale :latest, no custom package/workflow) running easytier-web-embed on port 11211 (same-origin, omitting --api-host) and config-server port 22020 (UDP and TCP), run read_only + no-new-privileges + /tmp tmpfs without NET_ADMIN/TUN, guard clap v4 boolean flags and optional EASYTIER_GATEWAY_PEER_URL via $$ shell escaping, and probe /api_meta.js for health checks
+- REG-063: CloakBrowser must use official pinned cloakhq/cloakbrowser image (no custom packages/ build), require masked CLOAKBROWSER_LICENSE_KEY, default channel to stable and idle timeout to 300 via env, map ${APP_PORT}:9222 on host port 9227, persist /profiles and /root/.cloakbrowser cache, keep 2g memory/shm bounds, and healthcheck GET / instead of /json/version
 """
 
 import re
@@ -2054,6 +2055,67 @@ def test_reg_062_firezone_official_gateway_clap_defaults_and_loopback_health(rep
 
     assert not (repo_root / "packages" / "firezone").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-firezone.yml").exists()
+
+
+def test_reg_063_cloakbrowser_official_pinned_masked_key_and_non_waking_healthcheck(repo_root, get_app_config, get_app_compose):
+    """[REG-063] CloakBrowser must use the official cloakhq/cloakbrowser image pinned to config.json
+    version (no custom packages/ build), require a password-masked CLOAKBROWSER_LICENSE_KEY, configure
+    stable/preview channel and CLOAKSERVE_IDLE_TIMEOUT via env (not hardcoded CLI flag), map
+    ${APP_PORT}:9222 on host port 9227, persist profiles + binary cache under ${APP_DATA_DIR}, keep
+    2g memory/shm limits, and poll GET / so healthchecks never wake an idle Chrome instance."""
+    cfg = get_app_config("cloakbrowser")
+    compose = get_app_compose("cloakbrowser")
+
+    version = str(cfg.get("version", ""))
+    assert version and version != "latest", "[REG-063] CloakBrowser version must not be 'latest'"
+    assert cfg.get("port") == 9227
+    assert cfg.get("supported_architectures") == ["amd64", "arm64"]
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["CLOAKBROWSER_LICENSE_KEY"]["type"] == "password"
+    assert fields["CLOAKBROWSER_LICENSE_KEY"]["required"] is True
+    assert fields["CLOAKBROWSER_RELEASE_CHANNEL"]["default"] == "stable"
+    assert fields["CLOAKSERVE_IDLE_TIMEOUT"]["required"] is False
+    assert "default" not in fields["CLOAKSERVE_IDLE_TIMEOUT"]
+    assert fields["SHM_SIZE"]["required"] is False
+    assert "default" not in fields["SHM_SIZE"]
+
+    services = compose["services"]
+    assert list(services.keys()) == ["cloakbrowser"]
+    svc = services["cloakbrowser"]
+    assert svc.get("image") == f"cloakhq/cloakbrowser:{version}"
+    assert svc.get("container_name") == "${CONTAINER_NAME:-cloakbrowser}"
+    assert svc.get("mem_limit") == "2g"
+    assert svc.get("memswap_limit") == "2g"
+    assert svc.get("shm_size") == "${SHM_SIZE:-2g}"
+    assert [str(p) for p in svc.get("ports", [])] == ["${APP_PORT}:9222"]
+    assert svc.get("x-runtipi", {}).get("internal_port") == 9222
+    assert compose.get("networks") == {"tipi_main_network": {"external": True}}
+
+    cmd = svc.get("command", [])
+    assert cmd == [
+        "cloakserve",
+        "--fingerprint-allow-3p-cookies",
+        "--data-dir=/profiles",
+        "--keep-profiles",
+    ]
+    assert not any(str(arg).startswith("--idle-timeout=") for arg in cmd)
+
+    volumes = [str(v) for v in svc.get("volumes", [])]
+    assert "${APP_DATA_DIR}/data/profiles:/profiles" in volumes
+    assert "${APP_DATA_DIR}/data/cache:/root/.cloakbrowser" in volumes
+
+    env = [str(e) for e in svc.get("environment", [])]
+    assert "CLOAKBROWSER_LICENSE_KEY=${CLOAKBROWSER_LICENSE_KEY}" in env
+    assert "CLOAKBROWSER_RELEASE_CHANNEL=${CLOAKBROWSER_RELEASE_CHANNEL:-stable}" in env
+    assert "CLOAKSERVE_IDLE_TIMEOUT=${CLOAKSERVE_IDLE_TIMEOUT:-300}" in env
+
+    hc_test = svc.get("healthcheck", {}).get("test", [])
+    assert hc_test == ["CMD", "curl", "-f", "http://127.0.0.1:9222/"]
+    assert not any("/json/version" in str(part) for part in hc_test)
+
+    assert not (repo_root / "packages" / "cloakbrowser").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-cloakbrowser.yml").exists()
 
 
 
