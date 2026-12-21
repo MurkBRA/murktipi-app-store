@@ -132,7 +132,7 @@ RUN set -eux; \
 # package-lock.json closure, deletes non-target prebuilds/C sources/maps/types,
 # and strips /usr/local/bin/node (~23 MiB saved) + native .node/.so modules.
 # =============================================================================
-FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS native-deps
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS native-deps
 
 ARG TARGETARCH
 
