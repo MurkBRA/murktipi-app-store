@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import py_compile
+import re
 import sys
 import types
 from PIL import Image
@@ -134,7 +135,7 @@ def test_seleniumbase_package_dockerfile_workflow_and_builder(repo_root, get_app
     assert f"seleniumbase=={config['version']}" in req_text
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM alpine:3.23@sha256:" in df_text
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64}", df_text)
     assert "AS builder" in df_text and "AS runtime" in df_text
     assert "chromium" in df_text
     assert "dbus-x11" in df_text

@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # =============================================================================
-# Stage 1: Builder (Alpine 3.23 + Python 3.12 + C toolchain + binutils/strip)
+# Stage 1: Builder (Alpine 3.25 + Python 3.14 + C toolchain + binutils/strip)
 # =============================================================================
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS builder
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -16,6 +16,7 @@ RUN apk add --no-cache \
         gcc \
         linux-headers \
         musl-dev \
+        py3-packaging \
         py3-virtualenv \
         python3 \
         python3-dev
@@ -25,12 +26,14 @@ COPY requirements.txt /build/requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     virtualenv --symlinks /opt/venv \
     && /opt/venv/bin/pip install --no-compile -r /build/requirements.txt \
-    && test -d /opt/venv/lib/python3.12/site-packages/seleniumbase
+    && PYLIB="$(python3 -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}")')" \
+    && test -d "/opt/venv/lib/${PYLIB}/site-packages/seleniumbase"
 
 # Prune non-runtime artifacts, selenium-manager/devtools/unused-browser drivers,
 # test suites, stubs, and strip ELF debug/static symbol tables.
 RUN set -eux; \
-    SITE="/opt/venv/lib/python3.12/site-packages"; \
+    PYLIB="$(python3 -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}")')"; \
+    SITE="/opt/venv/lib/${PYLIB}/site-packages"; \
     rm -rf \
         "$SITE"/pip* \
         "$SITE"/setuptools* \
@@ -56,9 +59,9 @@ RUN set -eux; \
     chmod -R a+rX /opt/venv
 
 # =============================================================================
-# Stage 2: Minimal Alpine 3.23 Runtime (Chromium + Xvfb + Python 3.12)
+# Stage 2: Minimal Alpine 3.25 Runtime (Chromium + Xvfb + Python 3.14)
 # =============================================================================
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -82,6 +85,7 @@ RUN set -eux; \
         tzdata \
         xvfb; \
     ln -sf /usr/bin/python3 /usr/bin/python; \
+    PYLIB="$(python3 -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}")')"; \
     addgroup -g 65532 -S seleniumbase; \
     adduser -u 65532 -G seleniumbase -S -D -H -h /config -s /sbin/nologin seleniumbase; \
     mkdir -p /app /config/profile /config/downloads /config/.cache; \
@@ -97,14 +101,14 @@ RUN set -eux; \
     fi; \
     rm -rf \
         /usr/lib/chromium/ui_test.pak \
-        /usr/lib/python3.12/ensurepip \
-        /usr/lib/python3.12/idlelib \
-        /usr/lib/python3.12/pydoc_data \
-        /usr/lib/python3.12/tkinter \
-        /usr/lib/python3.12/lib2to3 \
-        /usr/lib/python3.12/turtledemo \
-        /usr/lib/python3.12/turtle.py \
-        /usr/lib/python3.12/config-3.12-* \
+        "/usr/lib/${PYLIB}/ensurepip" \
+        "/usr/lib/${PYLIB}/idlelib" \
+        "/usr/lib/${PYLIB}/pydoc_data" \
+        "/usr/lib/${PYLIB}/tkinter" \
+        "/usr/lib/${PYLIB}/lib2to3" \
+        "/usr/lib/${PYLIB}/turtledemo" \
+        "/usr/lib/${PYLIB}/turtle.py" \
+        "/usr/lib/${PYLIB}/config-${PYLIB#python}-*" \
         /usr/share/gtk-3.0/emoji \
         /usr/share/mime/packages \
         /usr/share/doc/* \
@@ -112,8 +116,8 @@ RUN set -eux; \
         /usr/share/info/* \
         /var/cache/apk/* \
         /tmp/*; \
-    find /usr/lib/python3.12 -type d \( -name test -o -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +; \
-    find /usr/lib/python3.12 -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete; \
+    find "/usr/lib/${PYLIB}" -type d \( -name test -o -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +; \
+    find "/usr/lib/${PYLIB}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete; \
     mkdir -p /tmp/.X11-unix; \
     chmod 1777 /tmp/.X11-unix
 
