@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # file transfer sidebar, clipboard, Wayland/X11 WM, Xvfb, Xwayland, auto-TLS,
 # and WebSocket congestion-control pacing (0x09 fragmentation).
 # =============================================================================
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS selkies-builder
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS selkies-builder
 
 ARG TARGETARCH
 ARG SELKIES_VERSION=2.3.1
@@ -67,7 +67,7 @@ RUN set -eux; \
 # Selkies 2.3.1 WebCodecs/WASM UI, real-time Opus audio, file upload/download,
 # VA-API (Mesa + Intel iHD/i965 on amd64), Vulkan, NVIDIA EGL, and Noto fonts.
 # =============================================================================
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 ARG BRAVE_VERSION=1.101.68
 
