@@ -108,12 +108,12 @@ jobs:
           SELKIES_VER=$(docker exec ayugram-smoke selkies --version)
           echo "$SELKIES_VER"
           grep -q "2.3.1" <<< "$SELKIES_VER"
-          docker exec ayugram-smoke command -v vainfo
+          docker exec ayugram-smoke sh -c 'command -v vainfo'
           CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
           test "$CFG_OWNER" = "65532:65532"
           PID1_UID=$(docker exec ayugram-smoke awk '/^Uid:/{print $2}' /proc/1/status)
           test "$PID1_UID" = "65532"
-          ZOMBIE_COUNT=$(docker exec ayugram-smoke sh -c 'ps -eo stat | grep -c "^Z" || true')
+          ZOMBIE_COUNT=$(docker exec ayugram-smoke sh -c 'awk "\$3==\"Z\"{c++} END{print c+0}" /proc/[0-9]*/stat 2>/dev/null || echo 0')
           echo "Zombie processes: ${ZOMBIE_COUNT}"
           test "$ZOMBIE_COUNT" = "0"
 

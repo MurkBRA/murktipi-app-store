@@ -276,19 +276,19 @@ def _stop_process(
         except OSError:
             pass
     if proc.poll() is not None:
-        _REAPER.untrack(proc.pid)
+        _REAPER.untrack(getattr(proc, "pid", None))
         return
     if close_stdin:
         try:
             proc.wait(timeout=graceful_timeout)
-            _REAPER.untrack(proc.pid)
+            _REAPER.untrack(getattr(proc, "pid", None))
             return
         except subprocess.TimeoutExpired:
             pass
     try:
         proc.terminate()
     except OSError:
-        _REAPER.untrack(proc.pid)
+        _REAPER.untrack(getattr(proc, "pid", None))
         return
     try:
         proc.wait(timeout=graceful_timeout)
@@ -299,7 +299,7 @@ def _stop_process(
         except (OSError, subprocess.TimeoutExpired):
             pass
     finally:
-        _REAPER.untrack(proc.pid)
+        _REAPER.untrack(getattr(proc, "pid", None))
 
 
 def _stop_virtual_display(virtual_display: Any) -> None:
@@ -438,7 +438,7 @@ def _launch_camoufox_once() -> tuple[subprocess.Popen, Any]:
                 stderr=sys.stderr,
                 text=True,
             )
-            _REAPER.track(proc.pid)
+            _REAPER.track(getattr(proc, "pid", None))
         assert proc.stdin is not None
         proc.stdin.write(payload)
         proc.stdin.flush()
@@ -501,7 +501,7 @@ def main() -> int:
             stdout=sys.stdout,
             stderr=sys.stderr,
         )
-        _REAPER.track(proxy_proc.pid)
+        _REAPER.track(getattr(proxy_proc, "pid", None))
 
     camoufox_proc: Optional[subprocess.Popen] = None
     virtual_display: Any = None
@@ -512,7 +512,7 @@ def main() -> int:
 
         while not _STOPPING:
             if proxy_proc.poll() is not None:
-                _REAPER.untrack(proxy_proc.pid)
+                _REAPER.untrack(getattr(proxy_proc, "pid", None))
                 print(
                     f"[camoufox-supervisor] Proxy exited unexpectedly ({proxy_proc.returncode}), restarting...",
                     flush=True,
@@ -524,11 +524,11 @@ def main() -> int:
                         stdout=sys.stdout,
                         stderr=sys.stderr,
                     )
-                    _REAPER.track(proxy_proc.pid)
+                    _REAPER.track(getattr(proxy_proc, "pid", None))
 
             if camoufox_proc is None or camoufox_proc.poll() is not None:
                 if camoufox_proc is not None:
-                    _REAPER.untrack(camoufox_proc.pid)
+                    _REAPER.untrack(getattr(camoufox_proc, "pid", None))
                     _stop_virtual_display(virtual_display)
                     virtual_display = None
                     print(

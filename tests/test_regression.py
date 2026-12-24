@@ -2199,6 +2199,12 @@ def test_reg_066_ci_no_sigpipe_grep_and_browser_memory_limits(repo_root, get_app
             )
         ]
         assert not bad_lines, f"[REG-066] SIGPIPE-prone grep pipeline in {wf_path.name}: {bad_lines}"
+        builtin_exec = [
+            line.strip()
+            for line in wf_text.splitlines()
+            if re.search(r"\bdocker\s+exec\s+\S+\s+command\b", line)
+        ]
+        assert not builtin_exec, f"[REG-066] Shell builtin passed directly to docker exec in {wf_path.name}: {builtin_exec}"
 
     ci_text = (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     for go_mod in sorted((repo_root / "packages").glob("*/go.mod")):
