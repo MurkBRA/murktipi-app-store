@@ -282,15 +282,26 @@ class ZendriverServer:
         logger.info("Zendriver ready; proxying CDP 127.0.0.1:%d -> %s:%d", self.cdp_port, LISTEN_HOST, LISTEN_PORT)
 
     async def stop(self) -> None:
-        """Gracefully shut down HTTP client, browser, and Xvfb."""
+        """Gracefully shut down HTTP client, browser, and Xvfb with bounded timeouts."""
         if self.http_client:
-            await self.http_client.close()
+            try:
+                await asyncio.wait_for(self.http_client.close(), timeout=1.5)
+            except asyncio.TimeoutError:
+                logger.warning("Timed out closing aiohttp client session")
             self.http_client = None
         if self.browser:
             proc = getattr(self.browser, "_process", None)
             proc_pid = getattr(proc, "pid", None)
             try:
-                await self.browser.stop()
+                await asyncio.wait_for(self.browser.stop(timeout=2.5), timeout=3.5)
+            except asyncio.TimeoutError:
+                logger.warning("Timed out stopping browser; forcing kill")
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.kill()
+                        await asyncio.to_thread(proc.wait, 1.5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
             except Exception as exc:
                 logger.warning("Error stopping browser: %s", exc)
             finally:
@@ -298,16 +309,19 @@ class ZendriverServer:
             self.browser = None
         if self.xvfb_proc:
             pid = self.xvfb_proc.pid
-            self.xvfb_proc.terminate()
             try:
-                self.xvfb_proc.wait(timeout=5)
+                self.xvfb_proc.terminate()
+                await asyncio.to_thread(self.xvfb_proc.wait, 2.0)
             except subprocess.TimeoutExpired:
                 self.xvfb_proc.kill()
                 try:
-                    self.xvfb_proc.wait(timeout=3)
+                    await asyncio.to_thread(self.xvfb_proc.wait, 1.5)
                 except subprocess.TimeoutExpired:
                     pass
-            _REAPER.untrack(pid)
+            except OSError:
+                pass
+            finally:
+                _REAPER.untrack(pid)
             self.xvfb_proc = None
 
     async def handle_health(self, _request: web.Request) -> web.Response:
@@ -415,8 +429,12 @@ async def main() -> None:
 
     try:
         await stop_event.wait()
+        logger.info("Shutdown signal received; stopping Zendriver server")
     finally:
-        await runner.cleanup()
+        try:
+            await asyncio.wait_for(runner.cleanup(), timeout=2.0)
+        except asyncio.TimeoutError:
+            logger.warning("Timed out cleaning up HTTP runner")
         await server.stop()
         _REAPER.stop()
 

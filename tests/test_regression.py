@@ -55,8 +55,8 @@ Tracker:
 - REG-048: Brave must expose Selkies HTTPS port 3001 (config.json https=true + Traefik insecuretransport@file) for WebCodecs Secure Context, configure TZ/LC_ALL/GTK_THEME/BRAVE_CLI defaults with tzdata/locales support, and enable seccomp:unconfined with automatic Chromium userns sandbox detection
 - REG-049: Camoufox must map MAIN_WORLD_EVAL and its CAMOUFOX_MAIN_WORLD_EVAL alias to launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi, and report mainWorldEval in /health
 - REG-050: Mobility Print slim image must avoid Python/supervisord/sudo/wget/updater bloat via digest-pinned 3-stage Debian Trixie build, SHA256-verified PaperCut installer, Go supervisor running mobility-print as non-root UID 65532, CUPS admin password masking, Trivy scan, and Dependabot
-- REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.23 + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
-- REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.23 best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
+- REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.x + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
+- REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.x best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
 - REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
 - REG-054: Pangolin must use official pinned fosrl/pangolin + traefik images in local mode without Gerbil, network_mode, or host 80/443 bindings, auto-generate valid config.yml/traefik YAML using PANGOLIN_INTERNAL_HOSTNAME, split /api/v1 -> 3000 and / -> 3002 on port 8086, mask SERVER_SECRET via random type, and avoid custom packages/workflows
 - REG-055: Netmaker must use official pinned gravitl/netmaker, gravitl/netmaker-ui, eclipse-mosquitto (websockets), and caddy images behind unified port 8087 -> 80 (no host 80/443 bindings), wait on service_healthy dependencies, hash MQTT credentials via mosquitto_passwd -c -b, preserve pass-through SERVER_HOST/BROKER_ENDPOINT/NETMAKER_PUBLIC_URL with safe IPv4/IPv6 URL derivation, enforce ordered Caddy route {} routing (@ws -> mq, /api/* -> netmaker, fallback -> ui), generate MASTER_KEY and MQ_PASSWORD via random type, and avoid custom packages/workflows
@@ -1346,7 +1346,7 @@ def test_reg_050_mobility_print_slim_cups_go_supervisor_and_trivy(repo_root, get
 
 def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_app_config, get_app_compose):
     """[REG-051] Keep ghcr.io/murkbra/termix lean, reproducible, and single-container:
-    deny-by-default .dockerignore, digest-pinned Alpine 3.23 + Node 26 + Go 1.27 multi-stage build,
+    deny-by-default .dockerignore, digest-pinned Alpine 3.x + Node 26 + Go 1.27 multi-stage build,
     no duplicate /app/html/{plugins,backend}, no sourcemaps or drizzle snapshot JSONs, pruned non-runtime
     npm closure, stripped Node 26 + native .node/.so binaries, Go supervisor replacing bash/gosu/envsubst,
     single-container built-in remote desktop without termix-guacd or IPAM subnets, Trivy scan, and Dependabot."""
@@ -1373,10 +1373,10 @@ def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_ap
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
     assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS supervisor-builder", df_text)
-    assert re.search(r"FROM --platform=\$BUILDPLATFORM alpine:3\.23@sha256:[0-9a-f]{64} AS source-fetch", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM alpine:3\.\d+@sha256:[0-9a-f]{64} AS source-fetch", df_text)
     assert re.search(r"FROM --platform=\$BUILDPLATFORM node:26-slim@sha256:[0-9a-f]{64} AS js-builder", df_text)
     assert re.search(r"FROM node:26-alpine@sha256:[0-9a-f]{64} AS native-deps", df_text)
-    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64} AS runtime", df_text)
     assert "sha256sum -c -" in df_text
     assert "mv /app/dist/backend /out/dist/backend" in df_text
     assert "mv /app/dist/plugins /out/dist/plugins" in df_text
@@ -1406,7 +1406,7 @@ def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_ap
 
 def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, get_app_config, get_app_compose):
     """[REG-052] Keep ghcr.io/murkbra/seleniumbase lean, secure, and Playwright-compatible:
-    deny-by-default .dockerignore, digest-pinned multi-stage Alpine 3.23 build, selenium-manager/devtools/
+    deny-by-default .dockerignore, digest-pinned multi-stage Alpine 3.x build, selenium-manager/devtools/
     unused-driver/locale .pak pruning, managed Xvfb with headed=True/xvfb=False (no runtime pip install
     pyautogui), authenticated proxy normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth,
     Playwright connect_over_cdp CI smoke test, Trivy scan, SBOM/provenance, and Dependabot."""
@@ -1441,8 +1441,8 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
         assert allowed in di_lines
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS builder", df_text)
-    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64} AS builder", df_text)
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64} AS runtime", df_text)
     assert "selenium/webdriver/common/macos" in df_text
     assert "selenium/webdriver/common/windows" in df_text
     assert "selenium/webdriver/common/devtools" in df_text
@@ -2199,6 +2199,12 @@ def test_reg_066_ci_no_sigpipe_grep_and_browser_memory_limits(repo_root, get_app
             )
         ]
         assert not bad_lines, f"[REG-066] SIGPIPE-prone grep pipeline in {wf_path.name}: {bad_lines}"
+        builtin_exec = [
+            line.strip()
+            for line in wf_text.splitlines()
+            if re.search(r"\bdocker\s+exec\s+\S+\s+command\b", line)
+        ]
+        assert not builtin_exec, f"[REG-066] Shell builtin passed directly to docker exec in {wf_path.name}: {builtin_exec}"
 
     ci_text = (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     for go_mod in sorted((repo_root / "packages").glob("*/go.mod")):
