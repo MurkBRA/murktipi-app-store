@@ -59,16 +59,14 @@ func main() {
 	cmd.Stderr = os.Stderr
 	configureProcessGroup(cmd)
 
+	chldCh := registerSigChld()
 	if err := cmd.Start(); err != nil {
 		log.Fatalf("[brave-supervisor] failed to start selkies: %v", err)
 	}
 	log.Printf("[brave-supervisor] Started selkies session (pid=%d, port=%s, https=%s)",
 		cmd.Process.Pid, envOr("CUSTOM_PORT", "3000"), envOr("CUSTOM_HTTPS_PORT", "3001"))
 
-	waitCh := make(chan error, 1)
-	go func() {
-		waitCh <- cmd.Wait()
-	}()
+	waitCh := startChildWaiter(cmd, chldCh)
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)

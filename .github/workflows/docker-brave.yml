@@ -161,6 +161,9 @@ jobs:
           PID1_UID=$(docker exec brave-smoke awk '/^Uid:/{print $2}' /proc/1/status)
           echo "PID 1 UID: ${PID1_UID}"
           test "$PID1_UID" = "65532"
+          ZOMBIE_COUNT=$(docker exec brave-smoke sh -c 'ps -eo stat | grep -c "^Z" || true')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
           echo "- HTTPS (:3001) + TLS cert + TZ (${TZ_OFFSET}) + pt_BR.UTF-8 verified" >> "$GITHUB_STEP_SUMMARY"
           echo "- Runtime PID 1 UID: **${PID1_UID}** (non-root verified, /config=${CFG_OWNER})" >> "$GITHUB_STEP_SUMMARY"
 

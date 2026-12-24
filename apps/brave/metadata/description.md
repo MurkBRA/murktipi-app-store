@@ -29,6 +29,7 @@ Open `https://<server-ip>:3003` in your browser. If `PASSWORD` is set, sign in w
 | `BRAVE_START_URL` | Optional URL opened automatically on startup | *(empty)* |
 | `PIXELFLUX_WAYLAND` | Display backend (`true` for Wayland, `false` for X11) | `true` |
 | `SHM_SIZE` | Shared memory (`/dev/shm`) size for browser tabs | `1gb` |
+| `MEM_LIMIT` | Container memory (and swap) limit | `2g` |
 
 ## Optional GPU Acceleration
 

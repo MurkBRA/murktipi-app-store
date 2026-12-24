@@ -8,9 +8,11 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func maybeDropPrivileges(configDir string, defaultAutostart string, getenv func(string) string) error {
@@ -165,4 +167,53 @@ func signalProcessGroup(cmd *exec.Cmd, sig syscall.Signal) {
 		return
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, sig)
+}
+
+func registerSigChld() chan os.Signal {
+	ch := make(chan os.Signal, 16)
+	signal.Notify(ch, syscall.SIGCHLD)
+	return ch
+}
+
+// startChildWaiter owns all wait4(-1, WNOHANG) calls after cmd.Start so PID 1
+// reaps orphaned grandchildren without racing exec.Cmd.Wait on selkies.
+func startChildWaiter(cmd *exec.Cmd, chldCh <-chan os.Signal) <-chan error {
+	waitCh := make(chan error, 1)
+	targetPID := cmd.Process.Pid
+	go func() {
+		waitCh <- waitAndReapChildren(targetPID, chldCh)
+	}()
+	return waitCh
+}
+
+func waitAndReapChildren(targetPID int, chldCh <-chan os.Signal) error {
+	for {
+		for {
+			var ws syscall.WaitStatus
+			wpid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if err == syscall.ECHILD || wpid <= 0 {
+				break
+			}
+			if wpid == targetPID {
+				if ws.Exited() {
+					if code := ws.ExitStatus(); code != 0 {
+						return fmt.Errorf("exit status %d", code)
+					}
+					return nil
+				}
+				if ws.Signaled() {
+					return fmt.Errorf("signal: %s", ws.Signal())
+				}
+				return nil
+			}
+		}
+		if chldCh == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		<-chldCh
+	}
 }

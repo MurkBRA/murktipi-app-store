@@ -11,7 +11,7 @@ def test_brave_config_fields_and_secrets(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "1.101.68"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 5
+    assert config["tipi_version"] >= 6
     assert set(config["categories"]) == {"utilities", "network"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
 
@@ -27,6 +27,7 @@ def test_brave_config_fields_and_secrets(get_app_config):
         "BRAVE_START_URL",
         "PIXELFLUX_WAYLAND",
         "SHM_SIZE",
+        "MEM_LIMIT",
     }
     assert fields_by_var["TZ"]["default"] == "America/Sao_Paulo"
     assert fields_by_var["LC_ALL"]["default"] == "pt_BR.UTF-8"
@@ -48,6 +49,8 @@ def test_brave_compose_dockerfile_and_workflow(repo_root, get_app_config, get_ap
     assert svc["container_name"] == "${CONTAINER_NAME:-brave}"
     assert svc["restart"] == "unless-stopped"
     assert svc["shm_size"] == "${SHM_SIZE:-1gb}"
+    assert svc["mem_limit"] == "${MEM_LIMIT:-2g}"
+    assert svc["memswap_limit"] == "${MEM_LIMIT:-2g}"
     assert "seccomp:unconfined" in svc.get("security_opt", [])
     assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:3001"]
     assert "${APP_DATA_DIR}/data/config:/config" in [str(v) for v in svc["volumes"]]
@@ -95,6 +98,8 @@ def test_brave_compose_dockerfile_and_workflow(repo_root, get_app_config, get_ap
     priv_text = (pkg_dir / "priv_linux.go").read_text(encoding="utf-8")
     assert "/dev/dri" in priv_text
     assert "prepareDeviceAccess" in priv_text
+    assert "waitAndReapChildren" in priv_text
+    assert "SIGCHLD" in priv_text
 
     wrapper_text = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
     assert "--no-sandbox" in wrapper_text

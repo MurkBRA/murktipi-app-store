@@ -6,6 +6,8 @@ services:
     image: ghcr.io/murkbra/brave:1.101.68
     container_name: "${CONTAINER_NAME:-brave}"
     restart: unless-stopped
+    mem_limit: "${MEM_LIMIT:-2g}"
+    memswap_limit: "${MEM_LIMIT:-2g}"
     shm_size: "${SHM_SIZE:-1gb}"
     security_opt:
       - seccomp:unconfined

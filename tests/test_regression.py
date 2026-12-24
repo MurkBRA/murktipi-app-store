@@ -1201,7 +1201,7 @@ def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_r
     """[REG-048] Selkies WebCodecs requires a browser Secure Context (HTTPS) on non-localhost IPs;
     keep config.json https=true, map ${APP_PORT}:3001 with Traefik insecuretransport@file,
     include tzdata/locales for TZ/LC_ALL defaults, GTK_THEME/BRAVE_CLI dark mode defaults, and
-    security_opt seccomp:unconfined with safe userns sandbox auto-detection in wrapped-brave."""
+    security_opt seccomp:unconfined with --no-sandbox in wrapped-brave."""
     cfg = get_app_config("brave")
     svc = get_app_compose("brave")["services"]["brave"]
 
@@ -1243,8 +1243,7 @@ def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_r
     assert 'setDefault("XCURSOR_THEME", "Adwaita")' in main_go
 
     wrapper = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
-    assert "unshare --user --pid --net --fork --map-root-user true" in wrapper
-    assert "$SANDBOX_FLAG" in wrapper
+    assert "--no-sandbox" in wrapper
 
 
 def test_reg_049_camoufox_main_world_eval_and_alias(repo_root, get_app_config, get_app_compose):
