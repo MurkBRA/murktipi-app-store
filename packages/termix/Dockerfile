@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # =============================================================================
 # Stage 2: Fetch and commit-verify pinned Termix upstream source on $BUILDPLATFORM
 # =============================================================================
-FROM --platform=$BUILDPLATFORM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS source-fetch
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS source-fetch
 
 ARG TERMIX_VERSION=26.12.1
 ARG TERMIX_COMMIT=bdb12c92dc2a078bf26c80ef76eda366845d99e8
@@ -103,7 +103,7 @@ RUN set -eux; \
 # =============================================================================
 # Stage 4: Download & SHA256-verify OPKSSH binary on $BUILDPLATFORM
 # =============================================================================
-FROM --platform=$BUILDPLATFORM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS opkssh-downloader
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS opkssh-downloader
 
 ARG TARGETARCH
 ARG OPKSSH_VERSION=v0.19.2
@@ -235,10 +235,10 @@ RUN set -eux; \
     find node_modules -type f \( -name '*.node' -o -name '*.so*' \) -exec sh -c 'for f in "$@"; do strip --strip-unneeded "$f" 2>/dev/null || true; done' _ {} +
 
 # =============================================================================
-# Stage 6: Minimal Alpine 3.23 Runtime (Node 26 + Nginx + Go supervisor)
+# Stage 6: Minimal Alpine 3.25 Runtime (Node 26 + Nginx + Go supervisor)
 # Zero npm/npx/corepack/gosu/gettext-base/python3/git/bash bloat; non-root 65532.
 # =============================================================================
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 
 ARG TERMIX_VERSION=26.12.1
 ARG OPKSSH_VERSION=v0.19.2
