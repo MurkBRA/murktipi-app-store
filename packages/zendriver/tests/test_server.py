@@ -91,3 +91,65 @@ def test_zombie_reaper_skips_tracked_respects_grace_and_spawning(tmp_path):
         assert reaper.reap_once(now=15.0) == []
     assert reaper.reap_once(now=12.5) == [201]
     assert reaped == [(201, getattr(srv.os, "WNOHANG", 0))]
+
+
+def test_server_stop_kills_browser_when_stop_hangs(monkeypatch):
+    import asyncio
+
+    srv = _load_server_module()
+    killed = []
+    waited = []
+    untracked = []
+
+    class FakeProc:
+        pid = 4321
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            killed.append(self.pid)
+
+        def wait(self, timeout=None):
+            waited.append(timeout)
+            return -9
+
+    class HangingBrowser:
+        _process = FakeProc()
+
+        async def stop(self, timeout=3.0):
+            await asyncio.sleep(10.0)
+
+    class FakeXvfb:
+        pid = 5432
+
+        def __init__(self):
+            self.terminated = False
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return 0
+
+    real_wait_for = asyncio.wait_for
+
+    async def fast_wait_for(coro, timeout=None):
+        return await real_wait_for(coro, timeout=0.05)
+
+    monkeypatch.setattr(srv.asyncio, "wait_for", fast_wait_for)
+    monkeypatch.setattr(srv._REAPER, "untrack", lambda pid: untracked.append(pid))
+
+    instance = srv.ZendriverServer()
+    instance.browser = HangingBrowser()
+    xvfb = FakeXvfb()
+    instance.xvfb_proc = xvfb
+
+    asyncio.run(instance.stop())
+
+    assert killed == [4321]
+    assert waited == [1.5]
+    assert xvfb.terminated is True
+    assert untracked == [4321, 5432]
+    assert instance.browser is None
+    assert instance.xvfb_proc is None
