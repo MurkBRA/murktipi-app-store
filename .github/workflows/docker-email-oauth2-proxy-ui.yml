@@ -99,7 +99,8 @@ jobs:
             fi
             sleep 0.25
           done
-          curl -fsS http://127.0.0.1:18090/api/health | grep -q '"status":"ok"'
+          HEALTH_BODY=$(curl -fsS http://127.0.0.1:18090/api/health)
+          grep -q '"status":"ok"' <<< "$HEALTH_BODY"
           docker exec email-ui-smoke /email-oauth2-proxy-ui -healthcheck
 
           STOP_START=$(date +%s)

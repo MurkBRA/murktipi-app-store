@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import html
 import json
@@ -12,9 +13,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import aiohttp
@@ -50,6 +52,149 @@ _CHROMIUM_CANDIDATES = (
     "google-chrome",
     "google-chrome-stable",
 )
+
+
+class ZombieReaper:
+    """Starvation-free, race-free PID 1 orphan reaper using /proc/<pid>/stat + waitpid(pid)."""
+
+    def __init__(
+        self,
+        grace_seconds: float = 2.0,
+        poll_interval: float = 1.0,
+        proc_root: Path = Path("/proc"),
+        my_pid: Optional[int] = None,
+        waitpid_fn: Optional[Callable[[int, int], tuple[int, int]]] = None,
+    ) -> None:
+        self._grace = grace_seconds
+        self._poll_interval = poll_interval
+        self._proc_root = proc_root
+        self._my_pid = os.getpid() if my_pid is None else my_pid
+        self._waitpid = getattr(os, "waitpid", None) if waitpid_fn is None else waitpid_fn
+        self._lock = threading.Lock()
+        self._tracked: set[int] = set()
+        self._first_seen: dict[int, float] = {}
+        self._spawn_depth = 0
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def track(self, pid: Optional[int]) -> None:
+        if pid is None or pid <= 0:
+            return
+        with self._lock:
+            self._tracked.add(pid)
+            self._first_seen.pop(pid, None)
+
+    def untrack(self, pid: Optional[int]) -> None:
+        if pid is None or pid <= 0:
+            return
+        with self._lock:
+            self._tracked.discard(pid)
+
+    @contextlib.contextmanager
+    def spawning(self):
+        with self._lock:
+            self._spawn_depth += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._spawn_depth = max(0, self._spawn_depth - 1)
+            self._wake.set()
+
+    def _find_untracked_zombies(self) -> set[int]:
+        if not self._proc_root.is_dir():
+            return set()
+        zombies: set[int] = set()
+        with self._lock:
+            tracked = set(self._tracked)
+        try:
+            entries = os.listdir(self._proc_root)
+        except OSError:
+            return set()
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid in tracked or pid == self._my_pid:
+                continue
+            try:
+                raw = (self._proc_root / entry / "stat").read_text(encoding="ascii", errors="ignore")
+            except OSError:
+                continue
+            rparen = raw.rfind(")")
+            if rparen == -1:
+                continue
+            fields = raw[rparen + 2 :].split()
+            if len(fields) < 2 or fields[0] != "Z":
+                continue
+            try:
+                ppid = int(fields[1])
+            except ValueError:
+                continue
+            if ppid == self._my_pid:
+                zombies.add(pid)
+        return zombies
+
+    def reap_once(self, now: Optional[float] = None) -> list[int]:
+        if self._waitpid is None:
+            return []
+        ts = time.monotonic() if now is None else now
+        zombies = self._find_untracked_zombies()
+        reaped: list[int] = []
+        to_reap: list[int] = []
+        with self._lock:
+            for stale in list(self._first_seen):
+                if stale not in zombies or stale in self._tracked:
+                    self._first_seen.pop(stale, None)
+            if self._spawn_depth > 0:
+                for pid in zombies:
+                    self._first_seen.setdefault(pid, ts)
+                return []
+            for pid in zombies:
+                seen_at = self._first_seen.setdefault(pid, ts)
+                if ts - seen_at >= self._grace and pid not in self._tracked:
+                    to_reap.append(pid)
+        for pid in to_reap:
+            with self._lock:
+                if pid in self._tracked or self._spawn_depth > 0:
+                    continue
+                self._first_seen.pop(pid, None)
+            try:
+                self._waitpid(pid, getattr(os, "WNOHANG", 0))
+                reaped.append(pid)
+            except (ChildProcessError, OSError):
+                pass
+        return reaped
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                timeout = 0.5 if self._first_seen else max(self._poll_interval, 5.0)
+            self._wake.wait(timeout=timeout)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            self.reap_once()
+
+    def start(self) -> None:
+        if self._thread is not None or self._waitpid is None or not self._proc_root.is_dir():
+            return
+        if hasattr(signal, "SIGCHLD"):
+            signal.signal(signal.SIGCHLD, lambda _s, _f: self._wake.set())
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="zombie-reaper", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+
+_REAPER = ZombieReaper()
 
 
 def _chown_if_needed(path: Path, uid: int, gid: int) -> None:
@@ -393,11 +538,13 @@ class SeleniumBaseServer:
         xvfb_log_path = "/tmp/xvfb.log"
         logger.info("Starting Xvfb on %s", display)
         with open(xvfb_log_path, "wb") as xvfb_log:
-            self.xvfb_proc = subprocess.Popen(
-                ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
-                stdout=subprocess.DEVNULL,
-                stderr=xvfb_log,
-            )
+            with _REAPER.spawning():
+                self.xvfb_proc = subprocess.Popen(
+                    ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=xvfb_log,
+                )
+                _REAPER.track(self.xvfb_proc.pid)
         x_socket = f"/tmp/.X11-unix/X{display_num}"
         for _ in range(50):
             if os.path.exists(x_socket) or self.xvfb_proc.poll() is not None:
@@ -416,6 +563,7 @@ class SeleniumBaseServer:
     def _stop_xvfb(self) -> None:
         if self.xvfb_proc is None:
             return
+        pid = self.xvfb_proc.pid
         if self.xvfb_proc.poll() is None:
             self.xvfb_proc.terminate()
             try:
@@ -426,6 +574,7 @@ class SeleniumBaseServer:
                     self.xvfb_proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     pass
+        _REAPER.untrack(pid)
         self.xvfb_proc = None
 
     async def start_browser(self) -> None:
@@ -451,7 +600,10 @@ class SeleniumBaseServer:
                 kwargs["headless"],
                 USER_DATA_DIR,
             )
-            self.browser = await cdp_util.start_async(**kwargs)
+            with _REAPER.spawning():
+                self.browser = await cdp_util.start_async(**kwargs)
+                proc = getattr(self.browser, "_process", None)
+                _REAPER.track(getattr(proc, "pid", None))
             self.cdp_port = self.browser.get_rd_port()
             if getattr(self.browser, "info", None) and self.browser.info.get("Browser"):
                 self.browser_version = str(self.browser.info["Browser"])
@@ -475,10 +627,14 @@ class SeleniumBaseServer:
 
     def _stop_browser_only(self) -> None:
         if self.browser is not None:
+            proc = getattr(self.browser, "_process", None)
+            proc_pid = getattr(proc, "pid", None)
             try:
                 self.browser.stop()
             except Exception as exc:
                 logger.warning("Error stopping SeleniumBase browser: %s", exc)
+            finally:
+                _REAPER.untrack(proc_pid)
             self.browser = None
         self.cdp_port = None
 
@@ -735,6 +891,8 @@ class SeleniumBaseServer:
 
 
 async def main() -> None:
+    if os.getpid() == 1:
+        _REAPER.start()
     os.makedirs(USER_DATA_DIR, exist_ok=True)
     os.makedirs(DOWNLOADS_DIR, exist_ok=True)
     os.chdir("/config" if os.path.isdir("/config") and os.access("/config", os.W_OK) else os.getcwd())
@@ -770,6 +928,7 @@ async def main() -> None:
             pass
         await runner.cleanup()
         await server.stop()
+        _REAPER.stop()
 
 
 if __name__ == "__main__":

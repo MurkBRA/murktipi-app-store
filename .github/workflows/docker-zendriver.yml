@@ -16,6 +16,7 @@ on:
       - 'apps/zendriver/docker-compose.yml'
       - '.github/workflows/docker-zendriver.yml'
   schedule:
+    # Weekly rebuild to pick up Debian security patches
     - cron: '0 3 * * 0'
   workflow_dispatch:
 
@@ -62,6 +63,88 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Build local linux/amd64 image for verification & Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/zendriver
+          file: packages/zendriver/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: zendriver:ci-test
+          cache-from: type=gha,scope=zendriver
+          cache-to: type=gha,mode=max,scope=zendriver
+
+      - name: Report image size and run runtime smoke tests
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect zendriver:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "### Zendriver Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+          docker images zendriver:ci-test
+          docker history --no-trunc=false zendriver:ci-test
+
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== zendriver-smoke logs on failure ==="
+              docker logs zendriver-smoke 2>&1 || true
+            fi
+            docker rm -f zendriver-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name zendriver-smoke \
+            --shm-size=1gb \
+            -p 127.0.0.1:19224:9222 \
+            zendriver:ci-test
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:19224/health >/dev/null 2>&1; then
+              break
+            fi
+            RUNNING_STATE=$(docker inspect -f '{{.State.Running}}' zendriver-smoke 2>/dev/null || true)
+            if [ "$RUNNING_STATE" != "true" ]; then
+              echo "zendriver-smoke exited unexpectedly before becoming healthy"
+              break
+            fi
+            sleep 0.5
+          done
+          HEALTH_BODY=$(curl -fsS http://127.0.0.1:19224/health)
+          grep -q '"status": "ok"' <<< "$HEALTH_BODY"
+          ROOT_BODY=$(curl -fsS http://127.0.0.1:19224/)
+          grep -q '"cdp_version"' <<< "$ROOT_BODY"
+
+          PID1_UID=$(docker exec zendriver-smoke awk '/^Uid:/{print $2}' /proc/1/status)
+          echo "PID 1 effective/real UID: ${PID1_UID}"
+          test "$PID1_UID" != "0"
+          ZOMBIE_COUNT=$(docker exec zendriver-smoke sh -c 'awk "\$3==\"Z\"{c++} END{print c+0}" /proc/[0-9]*/stat 2>/dev/null || echo 0')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
+          echo "- Runtime PID 1 UID: **${PID1_UID}** (non-root verified)" >> "$GITHUB_STEP_SUMMARY"
+
+          STOP_START=$(date +%s)
+          docker stop zendriver-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' zendriver-smoke)
+          echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
+          echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
+          test "$EXIT_CODE" = "0"
+          test "$STOP_ELAPSED" -lt 8
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'zendriver:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -70,15 +153,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Extract Docker metadata
+        if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.appver.outputs.version }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
       - name: Build and push multi-arch image
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: packages/zendriver
           file: packages/zendriver/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.appver.outputs.version }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=zendriver
+          cache-to: type=gha,mode=max,scope=zendriver

@@ -8,7 +8,7 @@
   "description": "Optimized undetectable Chromium CDP server built on debian:trixie-slim + Python 3.12 + zendriver (cdpdriver/zendriver) with Xvfb virtual display, persistent /config/profile, optional WS_TOKEN auth, locale/proxy controls, and WebSocket/HTTP CDP proxy.",
   "short_desc": "Optimized undetectable Chromium CDP server powered by Zendriver",
   "author": "cdpdriver",
-  "tipi_version": 3,
+  "tipi_version": 4,
   "version": "0.20.1",
   "source": "https://github.com/cdpdriver/zendriver",
   "website": "https://github.com/cdpdriver/zendriver",
@@ -60,6 +60,22 @@
       "hint": "Optional proxy URL (e.g. http://user:pass@host:port or socks5://host:port).",
       "placeholder": "http://127.0.0.1:8080",
       "env_variable": "PROXY_SERVER",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "shm_size",
+      "hint": "Shared memory (/dev/shm) size for Chromium. Leave blank to use the default (1gb).",
+      "placeholder": "1gb",
+      "env_variable": "SHM_SIZE",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "MEM_LIMIT",
+      "hint": "Container memory limit (prevents runaway browser sessions from exhausting host RAM). Leave blank to default to 2g.",
+      "placeholder": "2g",
+      "env_variable": "MEM_LIMIT",
       "required": false
     }
   ]

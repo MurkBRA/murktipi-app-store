@@ -13,10 +13,19 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
+
+type childSpec struct {
+	name string
+	cmd  *exec.Cmd
+}
+
+type childExit struct {
+	name string
+	err  error
+}
 
 const (
 	defaultPapercutUID   = 65532
@@ -65,6 +74,7 @@ func main() {
 		log.Fatalf("[mobility-print-supervisor] %v", err)
 	}
 
+	chldCh := registerSigChld()
 	cupsCmd := exec.Command("/usr/sbin/cupsd", "-F")
 	cupsCmd.Stdout = os.Stdout
 	cupsCmd.Stderr = os.Stderr
@@ -93,27 +103,22 @@ func main() {
 
 	if err := mobilityCmd.Start(); err != nil {
 		signalProcessGroup(cupsCmd, syscall.SIGTERM)
-		_ = cupsCmd.Wait()
+		_, cupsDone := startMultiChildWaiter([]childSpec{{name: "cupsd", cmd: cupsCmd}}, chldCh)
+		select {
+		case <-cupsDone:
+		case <-time.After(5 * time.Second):
+			signalProcessGroup(cupsCmd, syscall.SIGKILL)
+			<-cupsDone
+		}
 		log.Fatalf("[mobility-print-supervisor] failed to start mobility-print: %v", err)
 	}
 	log.Printf("[mobility-print-supervisor] Started mobility-print as uid=%d gid=%d (pid=%d, bin=%s)",
 		defaultPapercutUID, defaultPapercutGID, mobilityCmd.Process.Pid, mobilityBin)
 
-	type exitResult struct {
-		name string
-		err  error
-	}
-	exitCh := make(chan exitResult, 2)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		exitCh <- exitResult{name: "cupsd", err: cupsCmd.Wait()}
-	}()
-	go func() {
-		defer wg.Done()
-		exitCh <- exitResult{name: "mobility-print", err: mobilityCmd.Wait()}
-	}()
+	exitCh, allExited := startMultiChildWaiter([]childSpec{
+		{name: "cupsd", cmd: cupsCmd},
+		{name: "mobility-print", cmd: mobilityCmd},
+	}, chldCh)
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
@@ -121,19 +126,14 @@ func main() {
 	shutdownAll := func() {
 		signalProcessGroup(mobilityCmd, syscall.SIGTERM)
 		signalProcessGroup(cupsCmd, syscall.SIGTERM)
-		done := make(chan struct{})
-		go func() {
-			wg.Wait()
-			close(done)
-		}()
 		select {
-		case <-done:
+		case <-allExited:
 			log.Printf("[mobility-print-supervisor] All services exited cleanly")
 		case <-time.After(6 * time.Second):
 			log.Printf("[mobility-print-supervisor] Graceful timeout elapsed; sending SIGKILL")
 			signalProcessGroup(mobilityCmd, syscall.SIGKILL)
 			signalProcessGroup(cupsCmd, syscall.SIGKILL)
-			<-done
+			<-allExited
 		}
 	}
 

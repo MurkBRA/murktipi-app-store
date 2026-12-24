@@ -65,6 +65,9 @@ Tracker:
 - REG-058: zrok must use official pinned openziti/zrok2, ziti-controller, ziti-router, postgres, and rabbitmq images (no custom package/workflow), bind controller on 18080 and frontend on 8088 -> 8080 (avoiding Termix port 8080), keep strict tipi_main_network without aliases, target container names internally, add internal DNS SAN to ziti-controller with fd 3 + setpriv 2171 drop, chown /ziti-router to 2171, authenticate RabbitMQ (no guest:guest on shared network), keep endpoint: unindented for step_dynamic_proxy_controller, and auto-generate all secrets via random type
 - REG-059: EasyTier must use official pinned easytier/easytier:v2.7.1 image (not stale :latest, no custom package/workflow) running easytier-web-embed on port 11211 (same-origin, omitting --api-host) and config-server port 22020 (UDP and TCP), run read_only + no-new-privileges + /tmp tmpfs without NET_ADMIN/TUN, guard clap v4 boolean flags and optional EASYTIER_GATEWAY_PEER_URL via $$ shell escaping, and probe /api_meta.js for health checks
 - REG-063: CloakBrowser must use official pinned cloakhq/cloakbrowser image (no custom packages/ build), require masked CLOAKBROWSER_LICENSE_KEY, default channel to stable and idle timeout to 300 via env, map ${APP_PORT}:9222 on host port 9227, persist /profiles and /root/.cloakbrowser cache, keep 2g memory/shm bounds, and healthcheck GET / instead of /json/version
+- REG-064: All multi-process custom images must reap zombie orphans without race conditions (Go SIGCHLD+Wait4, Python /proc ZombieReaper, or init:true for exec'd Node PID 1) and assert ZOMBIE_COUNT=0 in CI smoke tests
+- REG-065: All Selkies-bundled custom packages must pin Selkies >= 2.3.1, install VA-API/Vulkan/NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, handle /dev/dri supplementary groups, and use package-specific supervisor identifiers
+- REG-066: CI workflows must avoid SIGPIPE from `| grep -q/-iq/-qw` under `set -euo pipefail`, test every Go package in `ci.yml`, set `STOPSIGNAL SIGTERM` on every custom Dockerfile, enforce `MEM_LIMIT`/`SHM_SIZE` on browser composes, harden Zendriver token comparison/CI/Dependabot
 """
 
 import re
@@ -774,6 +777,7 @@ def test_reg_034_camoufox_pinned_ghcr_workflow_masked_secrets_and_port_9223(repo
         "DISABLE_COOP",
         "MAIN_WORLD_EVAL",
         "SHM_SIZE",
+        "MEM_LIMIT",
     }
     assert set(fields.keys()) == expected_vars
     assert fields["WS_TOKEN"].get("type") == "password"
@@ -2115,6 +2119,115 @@ def test_reg_063_cloakbrowser_official_pinned_masked_key_and_non_waking_healthch
 
     assert not (repo_root / "packages" / "cloakbrowser").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-cloakbrowser.yml").exists()
+
+
+def test_reg_064_multiprocess_packages_reap_zombies_and_check_ci(repo_root, get_app_compose):
+    """[REG-064] Every multi-process custom image must reap orphaned grandchildren without race
+    conditions (Go SIGCHLD + Wait4(-1, WNOHANG), Python /proc ZombieReaper skipping tracked PIDs,
+    or init: true when exec hands PID 1 to Node) and verify ZOMBIE_COUNT=0 in CI smoke tests."""
+    for pkg in ("brave", "ayugram", "mobility-print"):
+        pkg_dir = repo_root / "packages" / pkg
+        priv_linux = (pkg_dir / "priv_linux.go").read_text(encoding="utf-8")
+        main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
+        assert "registerSigChld" in priv_linux, f"[REG-064] {pkg} missing registerSigChld"
+        assert "syscall.Wait4(-1" in priv_linux, f"[REG-064] {pkg} missing Wait4(-1) reaper"
+        assert "registerSigChld()" in main_go, f"[REG-064] {pkg}/main.go must register SIGCHLD before Start"
+        assert ".Wait()" not in main_go, f"[REG-064] {pkg}/main.go must not race Wait4(-1) with cmd.Wait()"
+
+    for pkg in ("camoufox", "seleniumbase", "zendriver"):
+        server_py = (repo_root / "packages" / pkg / "server.py").read_text(encoding="utf-8")
+        assert "class ZombieReaper" in server_py, f"[REG-064] {pkg} missing ZombieReaper"
+        assert "WNOHANG" in server_py and "SIGCHLD" in server_py, f"[REG-064] {pkg} incomplete reaper"
+        assert "os.getpid() == 1" in server_py and "_REAPER.start()" in server_py
+        assert "with _REAPER.spawning():" in server_py
+
+    termix_svc = get_app_compose("termix")["services"]["termix"]
+    assert termix_svc.get("init") is True, "[REG-064] termix must set init: true (PID 1 execs to node)"
+    termix_wf = (repo_root / ".github" / "workflows" / "docker-termix.yml").read_text(encoding="utf-8")
+    assert "--init" in termix_wf, "[REG-064] docker-termix.yml smoke test must pass --init"
+
+    for pkg in ("ayugram", "brave", "camoufox", "mobility-print", "seleniumbase", "termix", "zendriver"):
+        wf_text = (repo_root / ".github" / "workflows" / f"docker-{pkg}.yml").read_text(encoding="utf-8")
+        assert 'ZOMBIE_COUNT=' in wf_text and 'test "$ZOMBIE_COUNT" = "0"' in wf_text, (
+            f"[REG-064] docker-{pkg}.yml must assert ZOMBIE_COUNT=0"
+        )
+
+
+def test_reg_065_selkies_packages_231_gpu_stack_and_clean_identifiers(repo_root):
+    """[REG-065] Every custom package bundling Selkies must pin Selkies >= 2.3.1, install VA-API,
+    Vulkan, and NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, grant
+    supplementary /dev/dri groups, and keep supervisor identifiers scoped to the package."""
+    for pkg in ("brave", "ayugram"):
+        pkg_dir = repo_root / "packages" / pkg
+        df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+        m = re.search(r"ARG SELKIES_VERSION=(\d+)\.(\d+)\.(\d+)", df_text)
+        assert m, f"[REG-065] {pkg} missing ARG SELKIES_VERSION"
+        ver_tuple = tuple(int(g) for g in m.groups())
+        assert ver_tuple >= (2, 3, 1), f"[REG-065] {pkg} Selkies {ver_tuple} < 2.3.1"
+        assert "NVIDIA_DRIVER_CAPABILITIES=all" in df_text
+        assert "vainfo" in df_text or "libva-utils" in df_text
+
+        priv_linux = (pkg_dir / "priv_linux.go").read_text(encoding="utf-8")
+        main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
+        assert "prepareDeviceAccess" in priv_linux and "/dev/dri" in priv_linux
+        assert "SELKIES_ENABLE_DUAL_MODE" in main_go
+        assert "SELKIES_COMMAND_ENABLED" in main_go
+        assert "SELKIES_APP_LOGS" in main_go
+
+    ayu_main = (repo_root / "packages" / "ayugram" / "main.go").read_text(encoding="utf-8")
+    ayu_priv = (repo_root / "packages" / "ayugram" / "priv_linux.go").read_text(encoding="utf-8")
+    assert "brave-supervisor" not in ayu_main and "brave-supervisor" not in ayu_priv
+    assert "_BRAVE_PRIV_DROPPED" not in ayu_priv
+    assert "_AYUGRAM_PRIV_DROPPED" in ayu_priv
+    assert "[ayugram-supervisor]" in ayu_main
+
+
+def test_reg_066_ci_no_sigpipe_grep_and_browser_memory_limits(repo_root, get_app_config, get_app_compose):
+    """[REG-066] Guard CI against SIGPIPE (exit 141) from `| grep -q/-iq/-qw` under pipefail,
+    ensure ci.yml tests every Go package, enforce STOPSIGNAL SIGTERM on every custom Dockerfile,
+    cap memory on all custom browser composes, and harden Zendriver token auth/CI/Dependabot."""
+    import yaml
+
+    for wf_path in sorted((repo_root / ".github" / "workflows").glob("docker-*.yml")):
+        wf_text = wf_path.read_text(encoding="utf-8")
+        bad_lines = [
+            line.strip()
+            for line in wf_text.splitlines()
+            if re.search(
+                r"\b(?:curl|docker\s+exec|docker\s+inspect)\b.*\|\s*grep\s+-[A-Za-z]*[qw]",
+                re.sub(r"'[^']*'", "''", line),
+            )
+        ]
+        assert not bad_lines, f"[REG-066] SIGPIPE-prone grep pipeline in {wf_path.name}: {bad_lines}"
+
+    ci_text = (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    for go_mod in sorted((repo_root / "packages").glob("*/go.mod")):
+        rel_dir = f"packages/{go_mod.parent.name}"
+        assert f"working-directory: {rel_dir}" in ci_text, f"[REG-066] ci.yml missing go test for {rel_dir}"
+
+    for df_path in sorted((repo_root / "packages").glob("*/Dockerfile")):
+        df_text = df_path.read_text(encoding="utf-8")
+        assert "STOPSIGNAL SIGTERM" in df_text, f"[REG-066] {df_path} missing STOPSIGNAL SIGTERM"
+
+    for app_id in ("brave", "camoufox", "seleniumbase", "zendriver"):
+        cfg = get_app_config(app_id)
+        svc = get_app_compose(app_id)["services"][app_id]
+        fields = {f["env_variable"] for f in cfg.get("form_fields", [])}
+        assert "MEM_LIMIT" in fields, f"[REG-066] apps/{app_id}/config.json missing MEM_LIMIT field"
+        assert svc.get("mem_limit") == "${MEM_LIMIT:-2g}"
+        assert svc.get("memswap_limit") == "${MEM_LIMIT:-2g}"
+        assert svc.get("shm_size") == "${SHM_SIZE:-1gb}"
+
+    zd_server = (repo_root / "packages" / "zendriver" / "server.py").read_text(encoding="utf-8")
+    assert "hmac.compare_digest" in zd_server
+    assert "def is_secure_transport" in zd_server
+
+    zd_wf = (repo_root / ".github" / "workflows" / "docker-zendriver.yml").read_text(encoding="utf-8")
+    assert "aquasecurity/trivy-action@" in zd_wf
+    assert "sbom: true" in zd_wf and "provenance: mode=max" in zd_wf
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/zendriver" in docker_dirs
 
 
 

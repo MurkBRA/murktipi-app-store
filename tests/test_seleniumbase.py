@@ -53,7 +53,7 @@ def test_seleniumbase_config_fields_and_secrets(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "4.60.3"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 1
+    assert config["tipi_version"] >= 3
     assert set(config["categories"]) == {"development", "automation", "utilities"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
 
@@ -71,6 +71,7 @@ def test_seleniumbase_config_fields_and_secrets(get_app_config):
         "BLOCK_IMAGES",
         "DISABLE_CSP",
         "SHM_SIZE",
+        "MEM_LIMIT",
     }
     assert set(fields_by_var.keys()) == expected_vars
 
@@ -103,6 +104,8 @@ def test_seleniumbase_compose_structure_and_passthrough(get_app_config, get_app_
     assert svc.get("container_name") == "${CONTAINER_NAME:-seleniumbase}"
     assert svc.get("restart") == "unless-stopped"
     assert svc.get("shm_size") == "${SHM_SIZE:-1gb}"
+    assert svc.get("mem_limit") == "${MEM_LIMIT:-2g}"
+    assert svc.get("memswap_limit") == "${MEM_LIMIT:-2g}"
     assert [str(p) for p in svc.get("ports", [])] == ["${APP_PORT}:9225"]
     assert "${APP_DATA_DIR}/data/config:/config" in [str(v) for v in svc.get("volumes", [])]
 

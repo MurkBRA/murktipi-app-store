@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import importlib.metadata
 import json
 import os
@@ -11,8 +12,9 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import orjson
 from camoufox.exceptions import CamoufoxNotInstalled
@@ -38,6 +40,165 @@ _STOP_EVENT = threading.Event()
 _BOOTSTRAP_STATUS_FILE = Path(os.environ.get("BOOTSTRAP_STATUS_FILE") or "/tmp/camoufox-bootstrap.json")
 _SLIM_FONT_MAX_BYTES = 5 * 1024 * 1024
 _FONT_SUFFIXES = {".ttf", ".ttc", ".otf", ".woff", ".woff2"}
+
+
+class ZombieReaper:
+    """Starvation-free, race-free PID 1 orphan reaper using /proc/<pid>/stat + waitpid(pid).
+
+    Only reaps exited zombie children whose PPID equals my_pid and that are NOT in
+    the tracked direct-child set, after a grace period while no spawn is active.
+    """
+
+    def __init__(
+        self,
+        grace_seconds: float = 2.0,
+        poll_interval: float = 1.0,
+        proc_root: Path = Path("/proc"),
+        my_pid: Optional[int] = None,
+        waitpid_fn: Optional[Callable[[int, int], tuple[int, int]]] = None,
+    ) -> None:
+        self._grace = grace_seconds
+        self._poll_interval = poll_interval
+        self._proc_root = proc_root
+        self._my_pid = os.getpid() if my_pid is None else my_pid
+        self._waitpid = getattr(os, "waitpid", None) if waitpid_fn is None else waitpid_fn
+        self._lock = threading.Lock()
+        self._tracked: set[int] = set()
+        self._first_seen: dict[int, float] = {}
+        self._spawn_depth = 0
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def track(self, pid: Optional[int]) -> None:
+        if pid is None or pid <= 0:
+            return
+        with self._lock:
+            self._tracked.add(pid)
+            self._first_seen.pop(pid, None)
+
+    def untrack(self, pid: Optional[int]) -> None:
+        if pid is None or pid <= 0:
+            return
+        with self._lock:
+            self._tracked.discard(pid)
+
+    @contextlib.contextmanager
+    def spawning(self):
+        with self._lock:
+            self._spawn_depth += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._spawn_depth = max(0, self._spawn_depth - 1)
+            self._wake.set()
+
+    def _find_untracked_zombies(self) -> set[int]:
+        if not self._proc_root.is_dir():
+            return set()
+        zombies: set[int] = set()
+        with self._lock:
+            tracked = set(self._tracked)
+        try:
+            entries = os.listdir(self._proc_root)
+        except OSError:
+            return set()
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid in tracked or pid == self._my_pid:
+                continue
+            try:
+                raw = (self._proc_root / entry / "stat").read_text(encoding="ascii", errors="ignore")
+            except OSError:
+                continue
+            rparen = raw.rfind(")")
+            if rparen == -1:
+                continue
+            fields = raw[rparen + 2 :].split()
+            if len(fields) < 2 or fields[0] != "Z":
+                continue
+            try:
+                ppid = int(fields[1])
+            except ValueError:
+                continue
+            if ppid == self._my_pid:
+                zombies.add(pid)
+        return zombies
+
+    def reap_once(self, now: Optional[float] = None) -> list[int]:
+        if self._waitpid is None:
+            return []
+        ts = time.monotonic() if now is None else now
+        zombies = self._find_untracked_zombies()
+        reaped: list[int] = []
+        to_reap: list[int] = []
+        with self._lock:
+            for stale in list(self._first_seen):
+                if stale not in zombies or stale in self._tracked:
+                    self._first_seen.pop(stale, None)
+            if self._spawn_depth > 0:
+                for pid in zombies:
+                    self._first_seen.setdefault(pid, ts)
+                return []
+            for pid in zombies:
+                seen_at = self._first_seen.setdefault(pid, ts)
+                if ts - seen_at >= self._grace and pid not in self._tracked:
+                    to_reap.append(pid)
+        for pid in to_reap:
+            with self._lock:
+                if pid in self._tracked or self._spawn_depth > 0:
+                    continue
+                self._first_seen.pop(pid, None)
+            try:
+                self._waitpid(pid, getattr(os, "WNOHANG", 0))
+                reaped.append(pid)
+            except (ChildProcessError, OSError):
+                pass
+        return reaped
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                timeout = 0.5 if self._first_seen else max(self._poll_interval, 5.0)
+            self._wake.wait(timeout=timeout)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            self.reap_once()
+
+    def start(self) -> None:
+        if self._thread is not None or self._waitpid is None or not self._proc_root.is_dir():
+            return
+        if hasattr(signal, "SIGCHLD"):
+            signal.signal(signal.SIGCHLD, lambda _s, _f: self._wake.set())
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="zombie-reaper", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+
+_REAPER = ZombieReaper()
+
+
+def _extract_display_pid(virtual_display: Any) -> Optional[int]:
+    if virtual_display is None:
+        return None
+    for attr in ("pid",):
+        val = getattr(virtual_display, attr, None)
+        if isinstance(val, int) and val > 0:
+            return val
+    proc = getattr(virtual_display, "proc", None)
+    val = getattr(proc, "pid", None)
+    return val if isinstance(val, int) and val > 0 else None
 
 
 def _chown_if_needed(path: Path, uid: int, gid: int) -> None:
@@ -115,16 +276,19 @@ def _stop_process(
         except OSError:
             pass
     if proc.poll() is not None:
+        _REAPER.untrack(proc.pid)
         return
     if close_stdin:
         try:
             proc.wait(timeout=graceful_timeout)
+            _REAPER.untrack(proc.pid)
             return
         except subprocess.TimeoutExpired:
             pass
     try:
         proc.terminate()
     except OSError:
+        _REAPER.untrack(proc.pid)
         return
     try:
         proc.wait(timeout=graceful_timeout)
@@ -134,15 +298,20 @@ def _stop_process(
             proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
+    finally:
+        _REAPER.untrack(proc.pid)
 
 
 def _stop_virtual_display(virtual_display: Any) -> None:
     if virtual_display is None:
         return
+    disp_pid = _extract_display_pid(virtual_display)
     try:
         virtual_display.kill()
     except Exception:
         pass
+    finally:
+        _REAPER.untrack(disp_pid)
 
 
 def _write_bootstrap_status(phase: str, message: str) -> None:
@@ -250,7 +419,9 @@ def _launch_camoufox_once() -> tuple[subprocess.Popen, Any]:
             "[camoufox-supervisor] Main world evaluation enabled (main_world_eval=True; prefix scripts with 'mw:')",
             flush=True,
         )
-    virtual_display, resolved_headless = start_virtual_display(kwargs.get("headless"), False, kwargs)
+    with _REAPER.spawning():
+        virtual_display, resolved_headless = start_virtual_display(kwargs.get("headless"), False, kwargs)
+        _REAPER.track(_extract_display_pid(virtual_display))
     kwargs["headless"] = resolved_headless
     try:
         config = launch_options(**kwargs)
@@ -258,14 +429,16 @@ def _launch_camoufox_once() -> tuple[subprocess.Popen, Any]:
         driver_package = Path(nodejs).parent / "package"
         payload = base64.b64encode(orjson.dumps(to_camel_case_dict(config))).decode() + "\n"
 
-        proc = subprocess.Popen(
-            [nodejs, str(LAUNCH_SCRIPT), str(driver_package)],
-            cwd=driver_package,
-            stdin=subprocess.PIPE,
-            stdout=sys.stdout,
-            stderr=sys.stderr,
-            text=True,
-        )
+        with _REAPER.spawning():
+            proc = subprocess.Popen(
+                [nodejs, str(LAUNCH_SCRIPT), str(driver_package)],
+                cwd=driver_package,
+                stdin=subprocess.PIPE,
+                stdout=sys.stdout,
+                stderr=sys.stderr,
+                text=True,
+            )
+            _REAPER.track(proc.pid)
         assert proc.stdin is not None
         proc.stdin.write(payload)
         proc.stdin.flush()
@@ -295,6 +468,8 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
+    if os.getpid() == 1:
+        _REAPER.start()
 
     if hasattr(os, "geteuid"):
         print(
@@ -319,12 +494,14 @@ def main() -> int:
     except importlib.metadata.PackageNotFoundError:
         pass
 
-    proxy_proc = subprocess.Popen(
-        [node_bin, str(proxy_script)],
-        env=proxy_env,
-        stdout=sys.stdout,
-        stderr=sys.stderr,
-    )
+    with _REAPER.spawning():
+        proxy_proc = subprocess.Popen(
+            [node_bin, str(proxy_script)],
+            env=proxy_env,
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+        )
+        _REAPER.track(proxy_proc.pid)
 
     camoufox_proc: Optional[subprocess.Popen] = None
     virtual_display: Any = None
@@ -335,19 +512,23 @@ def main() -> int:
 
         while not _STOPPING:
             if proxy_proc.poll() is not None:
+                _REAPER.untrack(proxy_proc.pid)
                 print(
                     f"[camoufox-supervisor] Proxy exited unexpectedly ({proxy_proc.returncode}), restarting...",
                     flush=True,
                 )
-                proxy_proc = subprocess.Popen(
-                    [node_bin, str(proxy_script)],
-                    env=proxy_env,
-                    stdout=sys.stdout,
-                    stderr=sys.stderr,
-                )
+                with _REAPER.spawning():
+                    proxy_proc = subprocess.Popen(
+                        [node_bin, str(proxy_script)],
+                        env=proxy_env,
+                        stdout=sys.stdout,
+                        stderr=sys.stderr,
+                    )
+                    _REAPER.track(proxy_proc.pid)
 
             if camoufox_proc is None or camoufox_proc.poll() is not None:
                 if camoufox_proc is not None:
+                    _REAPER.untrack(camoufox_proc.pid)
                     _stop_virtual_display(virtual_display)
                     virtual_display = None
                     print(
@@ -365,6 +546,7 @@ def main() -> int:
         _stop_process(camoufox_proc, close_stdin=True, graceful_timeout=5.0)
         _stop_virtual_display(virtual_display)
         _stop_process(proxy_proc, close_stdin=False, graceful_timeout=3.0)
+        _REAPER.stop()
 
     return 0
 

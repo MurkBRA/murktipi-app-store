@@ -96,7 +96,9 @@ EXPOSE 9222
 
 VOLUME ["/config"]
 
+STOPSIGNAL SIGTERM
+
 HEALTHCHECK --interval=30s --timeout=5s --retries=5 --start-period=60s \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9222/health', timeout=5)"]
 
-CMD ["python", "/app/server.py"]
+CMD ["python", "-u", "/app/server.py"]

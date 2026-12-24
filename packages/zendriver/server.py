@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hmac
 import logging
 import os
 import signal
 import subprocess
 import sys
-from typing import Any
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
 
 import aiohttp
 from aiohttp import web
@@ -28,6 +33,149 @@ HEADLESS_MODE = os.environ.get("HEADLESS", "virtual").strip().lower()
 LOCALE = os.environ.get("LOCALE", "").strip()
 PROXY_SERVER = os.environ.get("PROXY_SERVER", "").strip()
 BROWSER_ARGS_EXTRA = os.environ.get("BROWSER_ARGS", "").strip()
+
+
+class ZombieReaper:
+    """Starvation-free, race-free PID 1 orphan reaper using /proc/<pid>/stat + waitpid(pid)."""
+
+    def __init__(
+        self,
+        grace_seconds: float = 2.0,
+        poll_interval: float = 1.0,
+        proc_root: Path = Path("/proc"),
+        my_pid: Optional[int] = None,
+        waitpid_fn: Optional[Callable[[int, int], tuple[int, int]]] = None,
+    ) -> None:
+        self._grace = grace_seconds
+        self._poll_interval = poll_interval
+        self._proc_root = proc_root
+        self._my_pid = os.getpid() if my_pid is None else my_pid
+        self._waitpid = getattr(os, "waitpid", None) if waitpid_fn is None else waitpid_fn
+        self._lock = threading.Lock()
+        self._tracked: set[int] = set()
+        self._first_seen: dict[int, float] = {}
+        self._spawn_depth = 0
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def track(self, pid: Optional[int]) -> None:
+        if pid is None or pid <= 0:
+            return
+        with self._lock:
+            self._tracked.add(pid)
+            self._first_seen.pop(pid, None)
+
+    def untrack(self, pid: Optional[int]) -> None:
+        if pid is None or pid <= 0:
+            return
+        with self._lock:
+            self._tracked.discard(pid)
+
+    @contextlib.contextmanager
+    def spawning(self):
+        with self._lock:
+            self._spawn_depth += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._spawn_depth = max(0, self._spawn_depth - 1)
+            self._wake.set()
+
+    def _find_untracked_zombies(self) -> set[int]:
+        if not self._proc_root.is_dir():
+            return set()
+        zombies: set[int] = set()
+        with self._lock:
+            tracked = set(self._tracked)
+        try:
+            entries = os.listdir(self._proc_root)
+        except OSError:
+            return set()
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid in tracked or pid == self._my_pid:
+                continue
+            try:
+                raw = (self._proc_root / entry / "stat").read_text(encoding="ascii", errors="ignore")
+            except OSError:
+                continue
+            rparen = raw.rfind(")")
+            if rparen == -1:
+                continue
+            fields = raw[rparen + 2 :].split()
+            if len(fields) < 2 or fields[0] != "Z":
+                continue
+            try:
+                ppid = int(fields[1])
+            except ValueError:
+                continue
+            if ppid == self._my_pid:
+                zombies.add(pid)
+        return zombies
+
+    def reap_once(self, now: Optional[float] = None) -> list[int]:
+        if self._waitpid is None:
+            return []
+        ts = time.monotonic() if now is None else now
+        zombies = self._find_untracked_zombies()
+        reaped: list[int] = []
+        to_reap: list[int] = []
+        with self._lock:
+            for stale in list(self._first_seen):
+                if stale not in zombies or stale in self._tracked:
+                    self._first_seen.pop(stale, None)
+            if self._spawn_depth > 0:
+                for pid in zombies:
+                    self._first_seen.setdefault(pid, ts)
+                return []
+            for pid in zombies:
+                seen_at = self._first_seen.setdefault(pid, ts)
+                if ts - seen_at >= self._grace and pid not in self._tracked:
+                    to_reap.append(pid)
+        for pid in to_reap:
+            with self._lock:
+                if pid in self._tracked or self._spawn_depth > 0:
+                    continue
+                self._first_seen.pop(pid, None)
+            try:
+                self._waitpid(pid, getattr(os, "WNOHANG", 0))
+                reaped.append(pid)
+            except (ChildProcessError, OSError):
+                pass
+        return reaped
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                timeout = 0.5 if self._first_seen else max(self._poll_interval, 5.0)
+            self._wake.wait(timeout=timeout)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            self.reap_once()
+
+    def start(self) -> None:
+        if self._thread is not None or self._waitpid is None or not self._proc_root.is_dir():
+            return
+        if hasattr(signal, "SIGCHLD"):
+            signal.signal(signal.SIGCHLD, lambda _s, _f: self._wake.set())
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="zombie-reaper", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+
+_REAPER = ZombieReaper()
 
 
 def cleanup_singleton_locks(user_data_dir: str) -> None:
@@ -57,14 +205,28 @@ def build_browser_args() -> list[str]:
     return args
 
 
+def _constant_time_eq(a: str, b: str) -> bool:
+    return bool(a) and hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def is_authorized(request: web.Request) -> bool:
     """Validate optional WS_TOKEN via Bearer header or ?token= query parameter."""
     if not WS_TOKEN:
         return True
     auth_header = request.headers.get("Authorization", "")
-    if auth_header == f"Bearer {WS_TOKEN}":
+    if auth_header.lower().startswith("bearer "):
+        if _constant_time_eq(auth_header[7:].strip(), WS_TOKEN):
+            return True
+    return _constant_time_eq(request.query.get("token", ""), WS_TOKEN)
+
+
+def is_secure_transport(request: web.Request) -> bool:
+    if request.secure:
         return True
-    return request.query.get("token", "") == WS_TOKEN
+    fwd_proto = request.headers.get("X-Forwarded-Proto", "").lower().split(",")[0].strip()
+    if fwd_proto == "https":
+        return True
+    return request.headers.get("X-Forwarded-Ssl", "").lower().strip() == "on"
 
 
 class ZendriverServer:
@@ -93,23 +255,28 @@ class ZendriverServer:
                     except OSError:
                         pass
             logger.info("Starting Xvfb on %s", display)
-            self.xvfb_proc = subprocess.Popen(
-                ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            with _REAPER.spawning():
+                self.xvfb_proc = subprocess.Popen(
+                    ["Xvfb", display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                _REAPER.track(self.xvfb_proc.pid)
             await asyncio.sleep(0.5)
 
         browser_args = build_browser_args()
         logger.info("Launching Zendriver (headless=%s, user_data_dir=%s)", headless, USER_DATA_DIR)
         # Do not pass host/port to zd.start(); zendriver treats (host, port) as connect_existing=True
         # and skips spawning the Chromium process.
-        self.browser = await zd.start(
-            headless=headless,
-            user_data_dir=USER_DATA_DIR,
-            browser_args=browser_args,
-            sandbox=False,
-        )
+        with _REAPER.spawning():
+            self.browser = await zd.start(
+                headless=headless,
+                user_data_dir=USER_DATA_DIR,
+                browser_args=browser_args,
+                sandbox=False,
+            )
+            proc = getattr(self.browser, "_process", None)
+            _REAPER.track(getattr(proc, "pid", None))
         self.cdp_port = self.browser.config.port
         self.http_client = aiohttp.ClientSession()
         logger.info("Zendriver ready; proxying CDP 127.0.0.1:%d -> %s:%d", self.cdp_port, LISTEN_HOST, LISTEN_PORT)
@@ -120,17 +287,27 @@ class ZendriverServer:
             await self.http_client.close()
             self.http_client = None
         if self.browser:
+            proc = getattr(self.browser, "_process", None)
+            proc_pid = getattr(proc, "pid", None)
             try:
                 await self.browser.stop()
             except Exception as exc:
                 logger.warning("Error stopping browser: %s", exc)
+            finally:
+                _REAPER.untrack(proc_pid)
             self.browser = None
         if self.xvfb_proc:
+            pid = self.xvfb_proc.pid
             self.xvfb_proc.terminate()
             try:
                 self.xvfb_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.xvfb_proc.kill()
+                try:
+                    self.xvfb_proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+            _REAPER.untrack(pid)
             self.xvfb_proc = None
 
     async def handle_health(self, _request: web.Request) -> web.Response:
@@ -189,12 +366,19 @@ class ZendriverServer:
         async with self.http_client.request(
             request.method,
             target_url,
-            headers={k: v for k, v in request.headers.items() if k.lower() != "host"},
+            headers={
+                k: v
+                for k, v in request.headers.items()
+                if k.lower() not in ("host", "authorization", "content-length", "connection", "upgrade")
+            },
             data=await request.read(),
         ) as resp:
             body = await resp.read()
             if request.path.startswith("/json") and body:
+                ws_scheme = "wss" if is_secure_transport(request) else "ws"
                 text = body.decode("utf-8", errors="replace")
+                text = text.replace(f"ws://127.0.0.1:{self.cdp_port}", f"{ws_scheme}://{request.host}")
+                text = text.replace(f"ws://localhost:{self.cdp_port}", f"{ws_scheme}://{request.host}")
                 text = text.replace(f"127.0.0.1:{self.cdp_port}", request.host)
                 text = text.replace(f"localhost:{self.cdp_port}", request.host)
                 body = text.encode("utf-8")
@@ -207,6 +391,8 @@ class ZendriverServer:
 
 
 async def main() -> None:
+    if os.getpid() == 1:
+        _REAPER.start()
     server = ZendriverServer()
     await server.start_browser()
 
@@ -227,9 +413,12 @@ async def main() -> None:
         except NotImplementedError:
             pass
 
-    await stop_event.wait()
-    await runner.cleanup()
-    await server.stop()
+    try:
+        await stop_event.wait()
+    finally:
+        await runner.cleanup()
+        await server.stop()
+        _REAPER.stop()
 
 
 if __name__ == "__main__":

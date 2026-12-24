@@ -18,12 +18,12 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/ayugram-supervisor .
 
 # =============================================================================
-# Stage 2: Fetch & SHA256-verify self-contained Selkies 2.3.0 bundle
+# Stage 2: Fetch & SHA256-verify self-contained Selkies 2.3.1 bundle
 # =============================================================================
 FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS selkies-builder
 
-ARG SELKIES_VERSION=2.3.0
-ARG SELKIES_SHA256_AMD64=ff9a276e0396d4630eb2d54311bfda35bba62ca0bdb717cba520e755d1a42530
+ARG SELKIES_VERSION=2.3.1
+ARG SELKIES_SHA256_AMD64=2b8d365558fbbe7fcabc5b40dc5b1be4a2a633c2111ae1e5e354d6daa7bc8cda
 
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
     && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
@@ -46,7 +46,7 @@ RUN set -eux; \
     chmod -R a+rX /opt/selkies
 
 # =============================================================================
-# Stage 3: Minimal Arch Linux Runtime + Selkies 2.3.0 + AyuGram Desktop
+# Stage 3: Minimal Arch Linux Runtime + Selkies 2.3.1 + AyuGram Desktop
 # Eliminates LSIO webtop/XFCE/firmware-nonfree/Breeze/s6-overlay/dind bloat.
 # =============================================================================
 FROM archlinux:latest AS runtime
@@ -64,9 +64,12 @@ ENV HOME=/config \
     TITLE=AyuGram \
     PIXELFLUX_WAYLAND=true \
     XCURSOR_THEME=Adwaita \
+    NVIDIA_DRIVER_CAPABILITIES=all \
     CUSTOM_PORT=3000 \
     CUSTOM_HTTPS_PORT=3001 \
     SELKIES_WM=true \
+    SELKIES_APP_LOGS=false \
+    SELKIES_COMMAND_ENABLED=true \
     SELKIES_AUDIO_ENABLED=true \
     SELKIES_FILE_TRANSFERS=upload,download \
     SELKIES_UI_SIDEBAR_SHOW_FILES=true \
@@ -81,9 +84,19 @@ RUN set -eux; \
         adwaita-icon-theme \
         curl \
         dbus \
+        egl-gbm \
+        egl-wayland \
+        intel-media-driver \
         libpulse \
+        libva \
+        libva-intel-driver \
+        libva-utils \
+        mesa \
         ttf-liberation \
         tzdata \
+        vulkan-icd-loader \
+        vulkan-intel \
+        vulkan-radeon \
         wl-clipboard \
         xclip; \
     curl -fsSL -o /tmp/ayugram-desktop.pkg.tar.zst "${AYAGRAM_PKG_URL}"; \
@@ -123,7 +136,7 @@ RUN set -eux; \
     selkies --version; \
     test -x /usr/bin/AyuGram; \
     test -f /usr/share/icons/Adwaita/cursors/default; \
-    command -v setpriv xclip wl-copy
+    command -v setpriv xclip wl-copy vainfo
 
 EXPOSE 3000 3001
 

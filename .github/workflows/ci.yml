@@ -59,6 +59,11 @@ jobs:
         run: |
           go test -v ./...
 
+      - name: Run Go Unit Tests (ayugram)
+        working-directory: packages/ayugram
+        run: |
+          go test -v ./...
+
       - name: Run Go Unit Tests (brave)
         working-directory: packages/brave
         run: |

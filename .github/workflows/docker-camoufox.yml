@@ -116,7 +116,8 @@ jobs:
             fi
             sleep 0.5
           done
-          curl -fsS http://127.0.0.1:19223/ | grep -q "Camoufox Playwright Server"
+          ROOT_HTML=$(curl -fsS http://127.0.0.1:19223/)
+          grep -q "Camoufox Playwright Server" <<< "$ROOT_HTML"
 
           # Verify /config bind mount was chowned and PID 1 dropped root to UID 65532
           CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
@@ -125,6 +126,9 @@ jobs:
           PID1_UID=$(docker exec camoufox-smoke awk '/^Uid:/{print $2}' /proc/1/status)
           echo "PID 1 effective/real UID: ${PID1_UID}"
           test "$PID1_UID" = "65532"
+          ZOMBIE_COUNT=$(docker exec camoufox-smoke sh -c 'awk "\$3==\"Z\"{c++} END{print c+0}" /proc/[0-9]*/stat 2>/dev/null || echo 0')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
           echo "- Runtime PID 1 UID: **${PID1_UID}** (non-root verified, /config=${CFG_OWNER})" >> "$GITHUB_STEP_SUMMARY"
 
           # Verify clean SIGTERM shutdown (exit code 0, well below Docker's 10s SIGKILL timeout)
