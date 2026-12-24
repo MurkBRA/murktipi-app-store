@@ -54,7 +54,7 @@ RUN set -eux; \
 # =============================================================================
 # Stage 2: Minimal Debian Trixie Runtime (Chromium + Xvfb + Python 3.12)
 # =============================================================================
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -96,7 +96,9 @@ EXPOSE 9222
 
 VOLUME ["/config"]
 
+STOPSIGNAL SIGTERM
+
 HEALTHCHECK --interval=30s --timeout=5s --retries=5 --start-period=60s \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9222/health', timeout=5)"]
 
-CMD ["python", "/app/server.py"]
+CMD ["python", "-u", "/app/server.py"]

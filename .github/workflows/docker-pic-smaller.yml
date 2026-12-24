@@ -109,10 +109,14 @@ jobs:
           done
 
           # Verify root, locale route, WASM/MJS MIME types, 404, and built-in healthcheck
-          curl -fsS -I http://127.0.0.1:13000/ | grep -iq "content-type: text/html"
-          curl -fsS -I http://127.0.0.1:13000/en-US/ | grep -iq "content-type: text/html"
-          curl -fsS -I http://127.0.0.1:13000/codecs/avif/wasm/avif-enc/avif_enc.wasm | grep -iq "content-type: application/wasm"
-          curl -fsS -I http://127.0.0.1:13000/codecs/imagequant/index.browser.mjs | grep -iq "content-type: text/javascript"
+          ROOT_HDR=$(curl -fsS -I http://127.0.0.1:13000/)
+          grep -iq "content-type: text/html" <<< "$ROOT_HDR"
+          LOCALE_HDR=$(curl -fsS -I http://127.0.0.1:13000/en-US/)
+          grep -iq "content-type: text/html" <<< "$LOCALE_HDR"
+          WASM_HDR=$(curl -fsS -I http://127.0.0.1:13000/codecs/avif/wasm/avif-enc/avif_enc.wasm)
+          grep -iq "content-type: application/wasm" <<< "$WASM_HDR"
+          MJS_HDR=$(curl -fsS -I http://127.0.0.1:13000/codecs/imagequant/index.browser.mjs)
+          grep -iq "content-type: text/javascript" <<< "$MJS_HDR"
           STATUS_404=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/does-not-exist-test)
           test "$STATUS_404" = "404"
           docker exec pic-smaller-smoke /pic-smaller-server -healthcheck

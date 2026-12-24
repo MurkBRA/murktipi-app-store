@@ -83,7 +83,7 @@ jobs:
           set -euo pipefail
           IMAGE_SIZE=$(docker image inspect brave:ci-test --format '{{.Size}}')
           IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
-          echo "### Brave Slim Selkies Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Brave Slim Selkies 2.3.1 Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
           docker images brave:ci-test
           docker history --no-trunc=false brave:ci-test
@@ -99,7 +99,11 @@ jobs:
             test -f /usr/share/icons/Adwaita/cursors/default &&
             test -f /usr/share/icons/Adwaita/cursors/pointer &&
             test -f /usr/share/icons/Adwaita/cursors/text &&
+            test -f /usr/share/icons/default/index.theme &&
             grep -q "Inherits=Adwaita" /usr/share/icons/default/index.theme &&
+            ls /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so /usr/lib/x86_64-linux-gnu/dri/i965_drv_video.so /usr/lib/x86_64-linux-gnu/dri/radeonsi_drv_video.so &&
+            ls /usr/lib/x86_64-linux-gnu/libvulkan_lvp.so /usr/lib/x86_64-linux-gnu/libnvidia-egl-gbm.so.1 /usr/lib/x86_64-linux-gnu/libnvidia-egl-wayland.so.1 &&
+            command -v vainfo &&
             LOCALE_COUNT=$(ls /opt/brave.com/brave/locales/*.pak | wc -l) &&
             echo "Brave locales preserved: ${LOCALE_COUNT}" &&
             test "$LOCALE_COUNT" -gt 40
@@ -133,8 +137,10 @@ jobs:
             fi
             sleep 0.5
           done
-          curl -fsS -I http://127.0.0.1:13003/ | grep -iq "200"
-          curl -kfsS -I https://127.0.0.1:13004/ | grep -iq "200"
+          HTTP_HEADERS=$(curl -fsS -I http://127.0.0.1:13003/)
+          grep -iq "200" <<< "$HTTP_HEADERS"
+          HTTPS_HEADERS=$(curl -kfsS -I https://127.0.0.1:13004/)
+          grep -iq "200" <<< "$HTTPS_HEADERS"
           test -s "${TMP_CFG}/ssl/cert.pem"
           test -s "${TMP_CFG}/ssl/cert.key"
           docker exec brave-smoke /usr/local/bin/brave-supervisor -healthcheck
@@ -142,12 +148,12 @@ jobs:
           TZ_OFFSET=$(docker exec brave-smoke date +%z)
           echo "Container TZ offset: ${TZ_OFFSET}"
           test "$TZ_OFFSET" = "-0300"
-          docker exec brave-smoke locale -a | grep -iq "pt_br"
-          if docker exec -u 65532:65532 brave-smoke unshare --user --pid --net --fork --map-root-user true 2>/dev/null; then
-            echo "Native Chromium userns sandbox probe: ENABLED (seccomp=unconfined)"
-          else
-            echo "Native Chromium userns sandbox probe: host kernel restricted userns (automatic --no-sandbox fallback active)"
-          fi
+          LOCALES_OUT=$(docker exec brave-smoke locale -a)
+          grep -iq "pt_br" <<< "$LOCALES_OUT"
+          SELKIES_VER=$(docker exec brave-smoke selkies --version)
+          echo "$SELKIES_VER"
+          grep -q "2.3.1" <<< "$SELKIES_VER"
+          docker exec brave-smoke sh -c 'grep -q -- "--no-sandbox" /usr/local/bin/wrapped-brave'
 
           CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
           echo "/config bind mount owner: ${CFG_OWNER}"
@@ -155,6 +161,9 @@ jobs:
           PID1_UID=$(docker exec brave-smoke awk '/^Uid:/{print $2}' /proc/1/status)
           echo "PID 1 UID: ${PID1_UID}"
           test "$PID1_UID" = "65532"
+          ZOMBIE_COUNT=$(docker exec brave-smoke sh -c 'ps -eo stat | grep -c "^Z" || true')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
           echo "- HTTPS (:3001) + TLS cert + TZ (${TZ_OFFSET}) + pt_BR.UTF-8 verified" >> "$GITHUB_STEP_SUMMARY"
           echo "- Runtime PID 1 UID: **${PID1_UID}** (non-root verified, /config=${CFG_OWNER})" >> "$GITHUB_STEP_SUMMARY"
 

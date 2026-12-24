@@ -8,9 +8,11 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func maybeDropPrivileges(configDir string, defaultAutostart string, getenv func(string) string) error {
@@ -39,6 +41,8 @@ func maybeDropPrivileges(configDir string, defaultAutostart string, getenv func(
 		return fmt.Errorf("chown %s to %d:%d: %w", configDir, uid, gid, err)
 	}
 
+	suppGIDs := prepareDeviceAccess([]string{"/dev/dri", "/dev/dvb"}, uid, gid)
+
 	setprivBin, err := exec.LookPath("setpriv")
 	if err != nil {
 		setprivBin = "/usr/bin/setpriv"
@@ -53,15 +57,53 @@ func maybeDropPrivileges(configDir string, defaultAutostart string, getenv func(
 		_ = os.Setenv("HOME", configDir)
 	}
 
-	log.Printf("[brave-supervisor] Dropping root privileges to uid=%d gid=%d", uid, gid)
-	argv := append([]string{
-		setprivBin,
-		fmt.Sprintf("--reuid=%d", uid),
-		fmt.Sprintf("--regid=%d", gid),
-		"--clear-groups",
-		exe,
-	}, os.Args[1:]...)
+	if len(suppGIDs) > 0 {
+		log.Printf("[brave-supervisor] Dropping root privileges to uid=%d gid=%d supp_gids=%v", uid, gid, suppGIDs)
+	} else {
+		log.Printf("[brave-supervisor] Dropping root privileges to uid=%d gid=%d", uid, gid)
+	}
+	argv := buildSetprivArgs(setprivBin, exe, uid, gid, suppGIDs, os.Args[1:])
 	return syscall.Exec(setprivBin, argv, os.Environ())
+}
+
+// prepareDeviceAccess ensures character devices under /dev/dri and /dev/dvb
+// are accessible to the non-root runtime user by adding non-root device GIDs
+// as supplementary groups and ensuring group rw permissions when allowed.
+func prepareDeviceAccess(roots []string, targetUID, targetGID int) []int {
+	var suppGIDs []int
+	for _, root := range roots {
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d == nil || d.IsDir() {
+				return nil
+			}
+			var st syscall.Stat_t
+			if err := syscall.Stat(p, &st); err != nil {
+				return nil
+			}
+			if (st.Mode & syscall.S_IFMT) != syscall.S_IFCHR {
+				return nil
+			}
+			devUID := int(st.Uid)
+			devGID := int(st.Gid)
+			if devUID == targetUID {
+				return nil
+			}
+			if devGID != 0 && devGID != targetGID {
+				suppGIDs = append(suppGIDs, devGID)
+			}
+			if st.Mode&0o060 != 0o060 && st.Mode&0o006 != 0o006 {
+				if devGID == 0 {
+					log.Printf("[brave-supervisor] warning: %s is root-owned (mode=%#o) and not world rw; mount with video/render group or chmod", p, st.Mode&0o7777)
+				} else if err := syscall.Chmod(p, (st.Mode&0o7777)|0o060); err != nil {
+					log.Printf("[brave-supervisor] warning: failed to chmod g+rw %s: %v", p, err)
+				} else {
+					log.Printf("[brave-supervisor] Granted group rw on %s (gid=%d)", p, devGID)
+				}
+			}
+			return nil
+		})
+	}
+	return dedupeSortedGIDs(suppGIDs)
 }
 
 func ensureLocaleGenerated(raw string) error {
@@ -125,4 +167,53 @@ func signalProcessGroup(cmd *exec.Cmd, sig syscall.Signal) {
 		return
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, sig)
+}
+
+func registerSigChld() chan os.Signal {
+	ch := make(chan os.Signal, 16)
+	signal.Notify(ch, syscall.SIGCHLD)
+	return ch
+}
+
+// startChildWaiter owns all wait4(-1, WNOHANG) calls after cmd.Start so PID 1
+// reaps orphaned grandchildren without racing exec.Cmd.Wait on selkies.
+func startChildWaiter(cmd *exec.Cmd, chldCh <-chan os.Signal) <-chan error {
+	waitCh := make(chan error, 1)
+	targetPID := cmd.Process.Pid
+	go func() {
+		waitCh <- waitAndReapChildren(targetPID, chldCh)
+	}()
+	return waitCh
+}
+
+func waitAndReapChildren(targetPID int, chldCh <-chan os.Signal) error {
+	for {
+		for {
+			var ws syscall.WaitStatus
+			wpid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if err == syscall.ECHILD || wpid <= 0 {
+				break
+			}
+			if wpid == targetPID {
+				if ws.Exited() {
+					if code := ws.ExitStatus(); code != 0 {
+						return fmt.Errorf("exit status %d", code)
+					}
+					return nil
+				}
+				if ws.Signaled() {
+					return fmt.Errorf("signal: %s", ws.Signal())
+				}
+				return nil
+			}
+		}
+		if chldCh == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		<-chldCh
+	}
 }

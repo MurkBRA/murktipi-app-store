@@ -5,6 +5,7 @@ services:
   termix:
     image: ghcr.io/murkbra/termix:26.12.1
     container_name: "${CONTAINER_NAME:-termix}"
+    init: true
     restart: unless-stopped
     ports:
       - "${APP_PORT}:8080"

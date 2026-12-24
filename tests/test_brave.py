@@ -9,9 +9,9 @@ def test_brave_config_fields_and_secrets(get_app_config):
     assert config["https"] is True
     assert config["dynamic_config"] is True
     assert config["exposable"] is True
-    assert config["version"] == "1.100.62"
+    assert config["version"] == "1.101.68"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 3
+    assert config["tipi_version"] >= 6
     assert set(config["categories"]) == {"utilities", "network"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
 
@@ -27,6 +27,7 @@ def test_brave_config_fields_and_secrets(get_app_config):
         "BRAVE_START_URL",
         "PIXELFLUX_WAYLAND",
         "SHM_SIZE",
+        "MEM_LIMIT",
     }
     assert fields_by_var["TZ"]["default"] == "America/Sao_Paulo"
     assert fields_by_var["LC_ALL"]["default"] == "pt_BR.UTF-8"
@@ -48,6 +49,8 @@ def test_brave_compose_dockerfile_and_workflow(repo_root, get_app_config, get_ap
     assert svc["container_name"] == "${CONTAINER_NAME:-brave}"
     assert svc["restart"] == "unless-stopped"
     assert svc["shm_size"] == "${SHM_SIZE:-1gb}"
+    assert svc["mem_limit"] == "${MEM_LIMIT:-2g}"
+    assert svc["memswap_limit"] == "${MEM_LIMIT:-2g}"
     assert "seccomp:unconfined" in svc.get("security_opt", [])
     assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:3001"]
     assert "${APP_DATA_DIR}/data/config:/config" in [str(v) for v in svc["volumes"]]
@@ -69,6 +72,7 @@ def test_brave_compose_dockerfile_and_workflow(repo_root, get_app_config, get_ap
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
     assert f"ARG BRAVE_VERSION={config['version']}" in df_text
+    assert "ARG SELKIES_VERSION=2.3.1" in df_text
     assert "baseimage-selkies" not in df_text
     assert "dbus-x11" in df_text
     assert "locales" in df_text
@@ -77,12 +81,29 @@ def test_brave_compose_dockerfile_and_workflow(repo_root, get_app_config, get_ap
     assert "XCURSOR_THEME=Adwaita" in df_text
     assert "Inherits=Adwaita" in df_text
     assert "/usr/share/icons/Adwaita -mindepth" not in df_text
+    assert "NVIDIA_DRIVER_CAPABILITIES=all" in df_text
+    assert "mesa-va-drivers" in df_text
+    assert "mesa-vulkan-drivers" in df_text
+    assert "intel-media-va-driver-non-free" in df_text
+    assert "i965-va-driver-shaders" in df_text
+    assert "libnvidia-egl-gbm1" in df_text
+    assert "libnvidia-egl-wayland1" in df_text
+    assert "fonts-noto-core" in df_text
+    assert "fonts-noto-color-emoji" in df_text
+    assert "vainfo" in df_text
     assert "SELKIES_AUDIO_ENABLED=true" in df_text
     assert "SELKIES_FILE_TRANSFERS=upload,download" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text
 
+    priv_text = (pkg_dir / "priv_linux.go").read_text(encoding="utf-8")
+    assert "/dev/dri" in priv_text
+    assert "prepareDeviceAccess" in priv_text
+    assert "waitAndReapChildren" in priv_text
+    assert "SIGCHLD" in priv_text
+
     wrapper_text = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
-    assert "unshare --user --pid --net --fork --map-root-user true" in wrapper_text
+    assert "--no-sandbox" in wrapper_text
+    assert "unshare " not in wrapper_text
 
     wf_text = (repo_root / ".github" / "workflows" / "docker-brave.yml").read_text(encoding="utf-8")
     assert "ghcr.io" in wf_text

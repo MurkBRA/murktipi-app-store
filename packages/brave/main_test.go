@@ -62,6 +62,22 @@ func TestBuildSelkiesConfigDefaultsAndAuth(t *testing.T) {
 	if kv["PIXELFLUX_WAYLAND"] != "true" || kv["WAYLAND_DISPLAY"] != "wayland-0" || kv["XCURSOR_THEME"] != "Adwaita" {
 		t.Fatalf("expected Wayland and Adwaita cursor theme defaults: %v", kv)
 	}
+	if kv["SELKIES_ENABLE_DUAL_MODE"] != "false" || kv["SELKIES_COMMAND_ENABLED"] != "true" || kv["SELKIES_APP_LOGS"] != "false" || kv["SELKIES_WM_DECORATIONS"] != "false" {
+		t.Fatalf("unexpected Selkies defaults: dual=%q cmd=%q logs=%q decor=%q",
+			kv["SELKIES_ENABLE_DUAL_MODE"], kv["SELKIES_COMMAND_ENABLED"], kv["SELKIES_APP_LOGS"], kv["SELKIES_WM_DECORATIONS"])
+	}
+
+	// WebRTC configuration should automatically enable dual mode and webrtc default
+	rtcMap := map[string]string{"SELKIES_TURN_HOST": "turn.example.com"}
+	cfgRTC := buildSelkiesConfig("/config", nil, func(k string) string { return rtcMap[k] })
+	kvRTC := make(map[string]string)
+	for _, e := range cfgRTC.Env {
+		k, v, _ := strings.Cut(e, "=")
+		kvRTC[k] = v
+	}
+	if kvRTC["SELKIES_MODE"] != "webrtc" || kvRTC["SELKIES_ENABLE_DUAL_MODE"] != "true" {
+		t.Fatalf("expected WebRTC auto-enable: mode=%q dual=%q", kvRTC["SELKIES_MODE"], kvRTC["SELKIES_ENABLE_DUAL_MODE"])
+	}
 
 	// With PASSWORD + X11 mode + locale + theme + CLI flags
 	envMap = map[string]string{
@@ -114,6 +130,79 @@ func TestPrepareConfigDirsSeedsAutostart(t *testing.T) {
 		if err != nil || !strings.Contains(string(b), "wrapped-brave") {
 			t.Fatalf("missing seeded %s/autostart: err=%v content=%q", sub, err, string(b))
 		}
+	}
+}
+
+func TestBuildSetprivArgs(t *testing.T) {
+	noSupp := buildSetprivArgs("/usr/bin/setpriv", "/usr/local/bin/brave-supervisor", 65532, 65532, nil, []string{"-a"})
+	if !slices.Contains(noSupp, "--clear-groups") || slices.ContainsFunc(noSupp, func(s string) bool { return strings.HasPrefix(s, "--groups=") }) {
+		t.Fatalf("expected --clear-groups without supplementary GIDs: %v", noSupp)
+	}
+	withSupp := buildSetprivArgs("/usr/bin/setpriv", "/usr/local/bin/brave-supervisor", 65532, 65532, []int{992, 44, 992}, nil)
+	if !slices.Contains(withSupp, "--groups=44,992") || slices.Contains(withSupp, "--clear-groups") {
+		t.Fatalf("expected deduplicated sorted --groups=44,992 without --clear-groups: %v", withSupp)
+	}
+}
+
+func TestApplyGPUDefaults(t *testing.T) {
+	// Single non-NVIDIA render node on amd64 with iHD unavailable and i965 working
+	env := map[string]string{}
+	applyGPUDefaults(
+		env,
+		true,
+		"amd64",
+		[]string{"/dev/dri/renderD128"},
+		func(p string) bool { return p == "/dev/dri/renderD128" },
+		false,
+		func(_ string, driver string) bool { return driver == "i965" },
+	)
+	if env["DRI_NODE"] != "/dev/dri/renderD128" || env["DRINODE"] != "/dev/dri/renderD128" || env["LIBVA_DRIVER_NAME"] != "i965" {
+		t.Fatalf("unexpected single-GPU i965 env: %v", env)
+	}
+
+	// Single Intel GPU where iHD works: keep LIBVA_DRIVER_NAME unset
+	envIHD := map[string]string{}
+	applyGPUDefaults(
+		envIHD,
+		true,
+		"amd64",
+		[]string{"/dev/dri/renderD128"},
+		func(p string) bool { return p == "/dev/dri/renderD128" },
+		false,
+		func(_ string, driver string) bool { return driver == "iHD" || driver == "i965" },
+	)
+	if envIHD["LIBVA_DRIVER_NAME"] != "" {
+		t.Fatalf("expected LIBVA_DRIVER_NAME unset when iHD works, got %q", envIHD["LIBVA_DRIVER_NAME"])
+	}
+
+	// Multi-GPU sets AUTO_GPU/SELKIES_AUTO_GPU and skips pinning renderD128
+	envMulti := map[string]string{}
+	applyGPUDefaults(
+		envMulti,
+		true,
+		"amd64",
+		[]string{"/dev/dri/renderD128", "/dev/dri/renderD129"},
+		func(p string) bool { return p == "/dev/dri/renderD128" || p == "/dev/dri/renderD129" },
+		false,
+		func(_ string, _ string) bool { return false },
+	)
+	if envMulti["DRI_NODE"] != "" || envMulti["AUTO_GPU"] != "true" || envMulti["SELKIES_AUTO_GPU"] != "true" {
+		t.Fatalf("unexpected multi-GPU env: %v", envMulti)
+	}
+
+	// NVIDIA skips DRI_NODE pinning and i965 probing
+	envNV := map[string]string{}
+	applyGPUDefaults(
+		envNV,
+		true,
+		"amd64",
+		[]string{"/dev/dri/renderD128"},
+		func(p string) bool { return p == "/dev/dri/renderD128" },
+		true,
+		func(_ string, _ string) bool { t.Fatal("should not probe VA-API when nvidia-smi exists"); return false },
+	)
+	if envNV["DRI_NODE"] != "" || envNV["DRINODE"] != "" {
+		t.Fatalf("expected DRI_NODE/DRINODE unset for NVIDIA: %v", envNV)
 	}
 }
 

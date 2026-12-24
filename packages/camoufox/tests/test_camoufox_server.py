@@ -300,3 +300,31 @@ def test_launch_camoufox_once_forwards_main_world_eval(monkeypatch):
     proc, _vdisp = server._launch_camoufox_once()
     assert captured_launch_kwargs["main_world_eval"] is True
     assert len(proc.stdin.written) == 1
+
+
+def test_zombie_reaper_skips_tracked_respects_grace_and_spawning(monkeypatch, tmp_path):
+    server = _import_server_with_stubs(monkeypatch)
+    for pid, comm, state, ppid in (
+        (100, "firefox (main)", "Z", 1),
+        (101, "orphan crash", "Z", 1),
+        (102, "running", "S", 1),
+        (103, "foreign", "Z", 42),
+    ):
+        p = tmp_path / str(pid)
+        p.mkdir()
+        (p / "stat").write_text(f"{pid} ({comm}) {state} {ppid} 1 1 0\n", encoding="ascii")
+
+    reaped = []
+    reaper = server.ZombieReaper(
+        grace_seconds=2.0,
+        proc_root=tmp_path,
+        my_pid=1,
+        waitpid_fn=lambda pid, flags: reaped.append((pid, flags)) or (pid, 0),
+    )
+    reaper.track(100)
+
+    assert reaper.reap_once(now=10.0) == []
+    with reaper.spawning():
+        assert reaper.reap_once(now=15.0) == []
+    assert reaper.reap_once(now=12.5) == [101]
+    assert reaped == [(101, getattr(os, "WNOHANG", 0))]

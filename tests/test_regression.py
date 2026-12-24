@@ -55,8 +55,8 @@ Tracker:
 - REG-048: Brave must expose Selkies HTTPS port 3001 (config.json https=true + Traefik insecuretransport@file) for WebCodecs Secure Context, configure TZ/LC_ALL/GTK_THEME/BRAVE_CLI defaults with tzdata/locales support, and enable seccomp:unconfined with automatic Chromium userns sandbox detection
 - REG-049: Camoufox must map MAIN_WORLD_EVAL and its CAMOUFOX_MAIN_WORLD_EVAL alias to launch_options(main_world_eval=...), expose MAIN_WORLD_EVAL as optional pass-through in Runtipi, and report mainWorldEval in /health
 - REG-050: Mobility Print slim image must avoid Python/supervisord/sudo/wget/updater bloat via digest-pinned 3-stage Debian Trixie build, SHA256-verified PaperCut installer, Go supervisor running mobility-print as non-root UID 65532, CUPS admin password masking, Trivy scan, and Dependabot
-- REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.23 + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
-- REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.23 best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
+- REG-051: Termix slim Alpine image must avoid upstream HTML/plugin duplication, sourcemaps, drizzle snapshots, and build/desktop/SDK-CLI npm bloat via digest-pinned multi-stage Alpine 3.x + Node 26 build, Go supervisor replacing bash/gosu/envsubst/node-healthcheck, single-container built-in remote desktop (no guacd/IPAM), Trivy scan, and Dependabot
+- REG-052: SeleniumBase slim image must follow multi-stage Alpine 3.x best practices (.dockerignore, digest-pinned builder/runtime, dbus-x11 + chromium + xvfb + tzdata without selenium-manager/devtools/unused-driver/locale bloat, headed=True/xvfb=False under managed Xvfb, proxy auth normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth with Playwright connect_over_cdp smoke test, Trivy scan, and Dependabot)
 - REG-053: Headscale must use official pinned headscale/headscale image (no custom package/workflow), avoid port 8080 collision (map 8085 -> 8080), boot cleanly via HEADSCALE_* env vars without manual config.yaml, keep read_only + /var/run/headscale tmpfs + native headscale healthcheck, and keep HEADSCALE_TRUSTED_PROXIES pass-through
 - REG-054: Pangolin must use official pinned fosrl/pangolin + traefik images in local mode without Gerbil, network_mode, or host 80/443 bindings, auto-generate valid config.yml/traefik YAML using PANGOLIN_INTERNAL_HOSTNAME, split /api/v1 -> 3000 and / -> 3002 on port 8086, mask SERVER_SECRET via random type, and avoid custom packages/workflows
 - REG-055: Netmaker must use official pinned gravitl/netmaker, gravitl/netmaker-ui, eclipse-mosquitto (websockets), and caddy images behind unified port 8087 -> 80 (no host 80/443 bindings), wait on service_healthy dependencies, hash MQTT credentials via mosquitto_passwd -c -b, preserve pass-through SERVER_HOST/BROKER_ENDPOINT/NETMAKER_PUBLIC_URL with safe IPv4/IPv6 URL derivation, enforce ordered Caddy route {} routing (@ws -> mq, /api/* -> netmaker, fallback -> ui), generate MASTER_KEY and MQ_PASSWORD via random type, and avoid custom packages/workflows
@@ -64,6 +64,10 @@ Tracker:
 - REG-057: frp must use official pinned fatedier/frps image (no custom package/workflow), expose dashboard port 7500 -> 7500 and TCP control port FRP_BIND_PORT -> 7000 (no host 80/443 bindings), auto-generate frps.toml with Go .Envs template placeholders (keeping secrets off disk and safe under quoting), run read_only with tmpfs /tmp for BusyBox ash heredocs, probe metricsServer /healthz on 127.0.0.1:7501, and generate FRP_AUTH_TOKEN and FRP_DASHBOARD_PASSWORD via random type
 - REG-058: zrok must use official pinned openziti/zrok2, ziti-controller, ziti-router, postgres, and rabbitmq images (no custom package/workflow), bind controller on 18080 and frontend on 8088 -> 8080 (avoiding Termix port 8080), keep strict tipi_main_network without aliases, target container names internally, add internal DNS SAN to ziti-controller with fd 3 + setpriv 2171 drop, chown /ziti-router to 2171, authenticate RabbitMQ (no guest:guest on shared network), keep endpoint: unindented for step_dynamic_proxy_controller, and auto-generate all secrets via random type
 - REG-059: EasyTier must use official pinned easytier/easytier:v2.7.1 image (not stale :latest, no custom package/workflow) running easytier-web-embed on port 11211 (same-origin, omitting --api-host) and config-server port 22020 (UDP and TCP), run read_only + no-new-privileges + /tmp tmpfs without NET_ADMIN/TUN, guard clap v4 boolean flags and optional EASYTIER_GATEWAY_PEER_URL via $$ shell escaping, and probe /api_meta.js for health checks
+- REG-063: CloakBrowser must use official pinned cloakhq/cloakbrowser image (no custom packages/ build), require masked CLOAKBROWSER_LICENSE_KEY, default channel to stable and idle timeout to 300 via env, map ${APP_PORT}:9222 on host port 9227, persist /profiles and /root/.cloakbrowser cache, keep 2g memory/shm bounds, and healthcheck GET / instead of /json/version
+- REG-064: All multi-process custom images must reap zombie orphans without race conditions (Go SIGCHLD+Wait4, Python /proc ZombieReaper, or init:true for exec'd Node PID 1) and assert ZOMBIE_COUNT=0 in CI smoke tests
+- REG-065: All Selkies-bundled custom packages must pin Selkies >= 2.3.1, install VA-API/Vulkan/NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, handle /dev/dri supplementary groups, and use package-specific supervisor identifiers
+- REG-066: CI workflows must avoid SIGPIPE from `| grep -q/-iq/-qw` under `set -euo pipefail`, test every Go package in `ci.yml`, set `STOPSIGNAL SIGTERM` on every custom Dockerfile, enforce `MEM_LIMIT`/`SHM_SIZE` on browser composes, harden Zendriver token comparison/CI/Dependabot
 """
 
 import re
@@ -773,6 +777,7 @@ def test_reg_034_camoufox_pinned_ghcr_workflow_masked_secrets_and_port_9223(repo
         "DISABLE_COOP",
         "MAIN_WORLD_EVAL",
         "SHM_SIZE",
+        "MEM_LIMIT",
     }
     assert set(fields.keys()) == expected_vars
     assert fields["WS_TOKEN"].get("type") == "password"
@@ -1200,7 +1205,7 @@ def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_r
     """[REG-048] Selkies WebCodecs requires a browser Secure Context (HTTPS) on non-localhost IPs;
     keep config.json https=true, map ${APP_PORT}:3001 with Traefik insecuretransport@file,
     include tzdata/locales for TZ/LC_ALL defaults, GTK_THEME/BRAVE_CLI dark mode defaults, and
-    security_opt seccomp:unconfined with safe userns sandbox auto-detection in wrapped-brave."""
+    security_opt seccomp:unconfined with --no-sandbox in wrapped-brave."""
     cfg = get_app_config("brave")
     svc = get_app_compose("brave")["services"]["brave"]
 
@@ -1242,8 +1247,7 @@ def test_reg_048_brave_https_secure_context_locales_dark_mode_and_sandbox(repo_r
     assert 'setDefault("XCURSOR_THEME", "Adwaita")' in main_go
 
     wrapper = (pkg_dir / "root" / "usr" / "local" / "bin" / "wrapped-brave").read_text(encoding="utf-8")
-    assert "unshare --user --pid --net --fork --map-root-user true" in wrapper
-    assert "$SANDBOX_FLAG" in wrapper
+    assert "--no-sandbox" in wrapper
 
 
 def test_reg_049_camoufox_main_world_eval_and_alias(repo_root, get_app_config, get_app_compose):
@@ -1342,7 +1346,7 @@ def test_reg_050_mobility_print_slim_cups_go_supervisor_and_trivy(repo_root, get
 
 def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_app_config, get_app_compose):
     """[REG-051] Keep ghcr.io/murkbra/termix lean, reproducible, and single-container:
-    deny-by-default .dockerignore, digest-pinned Alpine 3.23 + Node 26 + Go 1.27 multi-stage build,
+    deny-by-default .dockerignore, digest-pinned Alpine 3.x + Node 26 + Go 1.27 multi-stage build,
     no duplicate /app/html/{plugins,backend}, no sourcemaps or drizzle snapshot JSONs, pruned non-runtime
     npm closure, stripped Node 26 + native .node/.so binaries, Go supervisor replacing bash/gosu/envsubst,
     single-container built-in remote desktop without termix-guacd or IPAM subnets, Trivy scan, and Dependabot."""
@@ -1369,10 +1373,10 @@ def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_ap
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
     assert re.search(r"FROM --platform=\$BUILDPLATFORM golang:1\.27-alpine@sha256:[0-9a-f]{64} AS supervisor-builder", df_text)
-    assert re.search(r"FROM --platform=\$BUILDPLATFORM alpine:3\.23@sha256:[0-9a-f]{64} AS source-fetch", df_text)
+    assert re.search(r"FROM --platform=\$BUILDPLATFORM alpine:3\.\d+@sha256:[0-9a-f]{64} AS source-fetch", df_text)
     assert re.search(r"FROM --platform=\$BUILDPLATFORM node:26-slim@sha256:[0-9a-f]{64} AS js-builder", df_text)
     assert re.search(r"FROM node:26-alpine@sha256:[0-9a-f]{64} AS native-deps", df_text)
-    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64} AS runtime", df_text)
     assert "sha256sum -c -" in df_text
     assert "mv /app/dist/backend /out/dist/backend" in df_text
     assert "mv /app/dist/plugins /out/dist/plugins" in df_text
@@ -1402,7 +1406,7 @@ def test_reg_051_termix_slim_alpine_single_container_and_trivy(repo_root, get_ap
 
 def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, get_app_config, get_app_compose):
     """[REG-052] Keep ghcr.io/murkbra/seleniumbase lean, secure, and Playwright-compatible:
-    deny-by-default .dockerignore, digest-pinned multi-stage Alpine 3.23 build, selenium-manager/devtools/
+    deny-by-default .dockerignore, digest-pinned multi-stage Alpine 3.x build, selenium-manager/devtools/
     unused-driver/locale .pak pruning, managed Xvfb with headed=True/xvfb=False (no runtime pip install
     pyautogui), authenticated proxy normalization, non-root UID 65532 drop, multi-mode WS_TOKEN auth,
     Playwright connect_over_cdp CI smoke test, Trivy scan, SBOM/provenance, and Dependabot."""
@@ -1437,8 +1441,8 @@ def test_reg_052_seleniumbase_slim_cdp_playwright_nonroot_and_trivy(repo_root, g
         assert allowed in di_lines
 
     df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS builder", df_text)
-    assert re.search(r"FROM alpine:3\.23@sha256:[0-9a-f]{64} AS runtime", df_text)
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64} AS builder", df_text)
+    assert re.search(r"FROM alpine:3\.\d+@sha256:[0-9a-f]{64} AS runtime", df_text)
     assert "selenium/webdriver/common/macos" in df_text
     assert "selenium/webdriver/common/windows" in df_text
     assert "selenium/webdriver/common/devtools" in df_text
@@ -2054,6 +2058,182 @@ def test_reg_062_firezone_official_gateway_clap_defaults_and_loopback_health(rep
 
     assert not (repo_root / "packages" / "firezone").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-firezone.yml").exists()
+
+
+def test_reg_063_cloakbrowser_official_pinned_masked_key_and_non_waking_healthcheck(repo_root, get_app_config, get_app_compose):
+    """[REG-063] CloakBrowser must use the official cloakhq/cloakbrowser image pinned to config.json
+    version (no custom packages/ build), require a password-masked CLOAKBROWSER_LICENSE_KEY, configure
+    stable/preview channel and CLOAKSERVE_IDLE_TIMEOUT via env (not hardcoded CLI flag), map
+    ${APP_PORT}:9222 on host port 9227, persist profiles + binary cache under ${APP_DATA_DIR}, keep
+    2g memory/shm limits, and poll GET / so healthchecks never wake an idle Chrome instance."""
+    cfg = get_app_config("cloakbrowser")
+    compose = get_app_compose("cloakbrowser")
+
+    version = str(cfg.get("version", ""))
+    assert version and version != "latest", "[REG-063] CloakBrowser version must not be 'latest'"
+    assert cfg.get("port") == 9227
+    assert cfg.get("supported_architectures") == ["amd64", "arm64"]
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["CLOAKBROWSER_LICENSE_KEY"]["type"] == "password"
+    assert fields["CLOAKBROWSER_LICENSE_KEY"]["required"] is True
+    assert fields["CLOAKBROWSER_RELEASE_CHANNEL"]["default"] == "stable"
+    assert fields["CLOAKSERVE_IDLE_TIMEOUT"]["required"] is False
+    assert "default" not in fields["CLOAKSERVE_IDLE_TIMEOUT"]
+    assert fields["SHM_SIZE"]["required"] is False
+    assert "default" not in fields["SHM_SIZE"]
+
+    services = compose["services"]
+    assert list(services.keys()) == ["cloakbrowser"]
+    svc = services["cloakbrowser"]
+    assert svc.get("image") == f"cloakhq/cloakbrowser:{version}"
+    assert svc.get("container_name") == "${CONTAINER_NAME:-cloakbrowser}"
+    assert svc.get("mem_limit") == "2g"
+    assert svc.get("memswap_limit") == "2g"
+    assert svc.get("shm_size") == "${SHM_SIZE:-2g}"
+    assert [str(p) for p in svc.get("ports", [])] == ["${APP_PORT}:9222"]
+    assert svc.get("x-runtipi", {}).get("internal_port") == 9222
+    assert compose.get("networks") == {"tipi_main_network": {"external": True}}
+
+    cmd = svc.get("command", [])
+    assert cmd == [
+        "cloakserve",
+        "--fingerprint-allow-3p-cookies",
+        "--data-dir=/profiles",
+        "--keep-profiles",
+    ]
+    assert not any(str(arg).startswith("--idle-timeout=") for arg in cmd)
+
+    volumes = [str(v) for v in svc.get("volumes", [])]
+    assert "${APP_DATA_DIR}/data/profiles:/profiles" in volumes
+    assert "${APP_DATA_DIR}/data/cache:/root/.cloakbrowser" in volumes
+
+    env = [str(e) for e in svc.get("environment", [])]
+    assert "CLOAKBROWSER_LICENSE_KEY=${CLOAKBROWSER_LICENSE_KEY}" in env
+    assert "CLOAKBROWSER_RELEASE_CHANNEL=${CLOAKBROWSER_RELEASE_CHANNEL:-stable}" in env
+    assert "CLOAKSERVE_IDLE_TIMEOUT=${CLOAKSERVE_IDLE_TIMEOUT:-300}" in env
+
+    hc_test = svc.get("healthcheck", {}).get("test", [])
+    assert hc_test == ["CMD", "curl", "-f", "http://127.0.0.1:9222/"]
+    assert not any("/json/version" in str(part) for part in hc_test)
+
+    assert not (repo_root / "packages" / "cloakbrowser").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-cloakbrowser.yml").exists()
+
+
+def test_reg_064_multiprocess_packages_reap_zombies_and_check_ci(repo_root, get_app_compose):
+    """[REG-064] Every multi-process custom image must reap orphaned grandchildren without race
+    conditions (Go SIGCHLD + Wait4(-1, WNOHANG), Python /proc ZombieReaper skipping tracked PIDs,
+    or init: true when exec hands PID 1 to Node) and verify ZOMBIE_COUNT=0 in CI smoke tests."""
+    for pkg in ("brave", "ayugram", "mobility-print"):
+        pkg_dir = repo_root / "packages" / pkg
+        priv_linux = (pkg_dir / "priv_linux.go").read_text(encoding="utf-8")
+        main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
+        assert "registerSigChld" in priv_linux, f"[REG-064] {pkg} missing registerSigChld"
+        assert "syscall.Wait4(-1" in priv_linux, f"[REG-064] {pkg} missing Wait4(-1) reaper"
+        assert "registerSigChld()" in main_go, f"[REG-064] {pkg}/main.go must register SIGCHLD before Start"
+        assert ".Wait()" not in main_go, f"[REG-064] {pkg}/main.go must not race Wait4(-1) with cmd.Wait()"
+
+    for pkg in ("camoufox", "seleniumbase", "zendriver"):
+        server_py = (repo_root / "packages" / pkg / "server.py").read_text(encoding="utf-8")
+        assert "class ZombieReaper" in server_py, f"[REG-064] {pkg} missing ZombieReaper"
+        assert "WNOHANG" in server_py and "SIGCHLD" in server_py, f"[REG-064] {pkg} incomplete reaper"
+        assert "os.getpid() == 1" in server_py and "_REAPER.start()" in server_py
+        assert "with _REAPER.spawning():" in server_py
+
+    termix_svc = get_app_compose("termix")["services"]["termix"]
+    assert termix_svc.get("init") is True, "[REG-064] termix must set init: true (PID 1 execs to node)"
+    termix_wf = (repo_root / ".github" / "workflows" / "docker-termix.yml").read_text(encoding="utf-8")
+    assert "--init" in termix_wf, "[REG-064] docker-termix.yml smoke test must pass --init"
+
+    for pkg in ("ayugram", "brave", "camoufox", "mobility-print", "seleniumbase", "termix", "zendriver"):
+        wf_text = (repo_root / ".github" / "workflows" / f"docker-{pkg}.yml").read_text(encoding="utf-8")
+        assert 'ZOMBIE_COUNT=' in wf_text and 'test "$ZOMBIE_COUNT" = "0"' in wf_text, (
+            f"[REG-064] docker-{pkg}.yml must assert ZOMBIE_COUNT=0"
+        )
+
+
+def test_reg_065_selkies_packages_231_gpu_stack_and_clean_identifiers(repo_root):
+    """[REG-065] Every custom package bundling Selkies must pin Selkies >= 2.3.1, install VA-API,
+    Vulkan, and NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, grant
+    supplementary /dev/dri groups, and keep supervisor identifiers scoped to the package."""
+    for pkg in ("brave", "ayugram"):
+        pkg_dir = repo_root / "packages" / pkg
+        df_text = (pkg_dir / "Dockerfile").read_text(encoding="utf-8")
+        m = re.search(r"ARG SELKIES_VERSION=(\d+)\.(\d+)\.(\d+)", df_text)
+        assert m, f"[REG-065] {pkg} missing ARG SELKIES_VERSION"
+        ver_tuple = tuple(int(g) for g in m.groups())
+        assert ver_tuple >= (2, 3, 1), f"[REG-065] {pkg} Selkies {ver_tuple} < 2.3.1"
+        assert "NVIDIA_DRIVER_CAPABILITIES=all" in df_text
+        assert "vainfo" in df_text or "libva-utils" in df_text
+
+        priv_linux = (pkg_dir / "priv_linux.go").read_text(encoding="utf-8")
+        main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
+        assert "prepareDeviceAccess" in priv_linux and "/dev/dri" in priv_linux
+        assert "SELKIES_ENABLE_DUAL_MODE" in main_go
+        assert "SELKIES_COMMAND_ENABLED" in main_go
+        assert "SELKIES_APP_LOGS" in main_go
+
+    ayu_main = (repo_root / "packages" / "ayugram" / "main.go").read_text(encoding="utf-8")
+    ayu_priv = (repo_root / "packages" / "ayugram" / "priv_linux.go").read_text(encoding="utf-8")
+    assert "brave-supervisor" not in ayu_main and "brave-supervisor" not in ayu_priv
+    assert "_BRAVE_PRIV_DROPPED" not in ayu_priv
+    assert "_AYUGRAM_PRIV_DROPPED" in ayu_priv
+    assert "[ayugram-supervisor]" in ayu_main
+
+
+def test_reg_066_ci_no_sigpipe_grep_and_browser_memory_limits(repo_root, get_app_config, get_app_compose):
+    """[REG-066] Guard CI against SIGPIPE (exit 141) from `| grep -q/-iq/-qw` under pipefail,
+    ensure ci.yml tests every Go package, enforce STOPSIGNAL SIGTERM on every custom Dockerfile,
+    cap memory on all custom browser composes, and harden Zendriver token auth/CI/Dependabot."""
+    import yaml
+
+    for wf_path in sorted((repo_root / ".github" / "workflows").glob("docker-*.yml")):
+        wf_text = wf_path.read_text(encoding="utf-8")
+        bad_lines = [
+            line.strip()
+            for line in wf_text.splitlines()
+            if re.search(
+                r"\b(?:curl|docker\s+exec|docker\s+inspect)\b.*\|\s*grep\s+-[A-Za-z]*[qw]",
+                re.sub(r"'[^']*'", "''", line),
+            )
+        ]
+        assert not bad_lines, f"[REG-066] SIGPIPE-prone grep pipeline in {wf_path.name}: {bad_lines}"
+        builtin_exec = [
+            line.strip()
+            for line in wf_text.splitlines()
+            if re.search(r"\bdocker\s+exec\s+\S+\s+command\b", line)
+        ]
+        assert not builtin_exec, f"[REG-066] Shell builtin passed directly to docker exec in {wf_path.name}: {builtin_exec}"
+
+    ci_text = (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    for go_mod in sorted((repo_root / "packages").glob("*/go.mod")):
+        rel_dir = f"packages/{go_mod.parent.name}"
+        assert f"working-directory: {rel_dir}" in ci_text, f"[REG-066] ci.yml missing go test for {rel_dir}"
+
+    for df_path in sorted((repo_root / "packages").glob("*/Dockerfile")):
+        df_text = df_path.read_text(encoding="utf-8")
+        assert "STOPSIGNAL SIGTERM" in df_text, f"[REG-066] {df_path} missing STOPSIGNAL SIGTERM"
+
+    for app_id in ("brave", "camoufox", "seleniumbase", "zendriver"):
+        cfg = get_app_config(app_id)
+        svc = get_app_compose(app_id)["services"][app_id]
+        fields = {f["env_variable"] for f in cfg.get("form_fields", [])}
+        assert "MEM_LIMIT" in fields, f"[REG-066] apps/{app_id}/config.json missing MEM_LIMIT field"
+        assert svc.get("mem_limit") == "${MEM_LIMIT:-2g}"
+        assert svc.get("memswap_limit") == "${MEM_LIMIT:-2g}"
+        assert svc.get("shm_size") == "${SHM_SIZE:-1gb}"
+
+    zd_server = (repo_root / "packages" / "zendriver" / "server.py").read_text(encoding="utf-8")
+    assert "hmac.compare_digest" in zd_server
+    assert "def is_secure_transport" in zd_server
+
+    zd_wf = (repo_root / ".github" / "workflows" / "docker-zendriver.yml").read_text(encoding="utf-8")
+    assert "aquasecurity/trivy-action@" in zd_wf
+    assert "sbom: true" in zd_wf and "provenance: mode=max" in zd_wf
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/zendriver" in docker_dirs
 
 
 

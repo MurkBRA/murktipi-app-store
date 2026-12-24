@@ -30,6 +30,8 @@ If `WS_TOKEN` is set, pass `?token=<WS_TOKEN>` in the URL or `Authorization: Bea
 | `HEADLESS` | `virtual` (Xvfb display) or `true` (native headless) | `virtual` |
 | `LOCALE` | Browser language/locale (e.g. `pt-BR,en-US`) | *(empty)* |
 | `PROXY_SERVER` | Optional HTTP/SOCKS5 proxy URL | *(empty)* |
+| `SHM_SIZE` | Shared memory (`/dev/shm`) size | `1gb` |
+| `MEM_LIMIT` | Container memory limit (prevents host RAM exhaustion) | `2g` |
 
 ## Persistent Data
 

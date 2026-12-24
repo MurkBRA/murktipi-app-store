@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "cloakbrowser",
+  "name": "CloakBrowser",
+  "port": 9227,
+  "available": true,
+  "categories": ["development", "automation", "utilities"],
+  "description": "Official CloakBrowser stealth Chromium CDP multiplexer (cloakhq/cloakbrowser) with source-level fingerprint patches, persistent per-seed profiles, configurable idle timeout, and 3rd-party cookie support for Playwright, Puppeteer, Node-RED, and n8n.",
+  "short_desc": "Stealth Chromium CDP server with per-seed fingerprints (cloakhq/cloakbrowser)",
+  "author": "CloakHQ",
+  "tipi_version": 1,
+  "version": "0.8.1",
+  "source": "https://github.com/CloakHQ/CloakBrowser",
+  "website": "https://cloakbrowser.dev",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: cloakbrowser (if left blank, falls back to cloakbrowser).",
+      "placeholder": "cloakbrowser",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "cloakbrowser",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "CLOAKBROWSER_LICENSE_KEY",
+      "hint": "Required CloakBrowser license key used to download and authenticate the stealth Chromium binary on first launch.",
+      "env_variable": "CLOAKBROWSER_LICENSE_KEY",
+      "required": true
+    },
+    {
+      "type": "text",
+      "label": "CLOAKBROWSER_RELEASE_CHANNEL",
+      "hint": "CloakBrowser binary release channel. Use stable for production or preview to test newer builds. Default: stable.",
+      "env_variable": "CLOAKBROWSER_RELEASE_CHANNEL",
+      "default": "stable",
+      "required": true,
+      "options": [
+        { "label": "Stable (Default)", "value": "stable" },
+        { "label": "Preview", "value": "preview" }
+      ]
+    },
+    {
+      "type": "number",
+      "label": "CLOAKSERVE_IDLE_TIMEOUT",
+      "hint": "Seconds before stopping an idle browser process after clients disconnect (0 disables cleanup). Leave blank to default to 300.",
+      "placeholder": "300",
+      "env_variable": "CLOAKSERVE_IDLE_TIMEOUT",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "shm_size",
+      "hint": "Shared memory (/dev/shm) size for Chromium. Leave blank to default to 2g.",
+      "placeholder": "2g",
+      "env_variable": "SHM_SIZE",
+      "required": false
+    }
+  ]
+}

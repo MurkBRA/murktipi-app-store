@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func configureProcessGroup(cmd *exec.Cmd) {
@@ -93,5 +96,70 @@ func configureCupsAdmin(rawUser, password string) error {
 		return fmt.Errorf("chpasswd %s: %w (%s)", adminUser, err, strings.TrimSpace(string(out)))
 	}
 	log.Printf("[mobility-print-supervisor] Configured CUPS admin user %q (group lpadmin)", adminUser)
+	return nil
+}
+
+func registerSigChld() chan os.Signal {
+	ch := make(chan os.Signal, 16)
+	signal.Notify(ch, syscall.SIGCHLD)
+	return ch
+}
+
+// startMultiChildWaiter owns all wait4(-1, WNOHANG) calls after child Start()
+// so PID 1 reaps orphaned CUPS/Ghostscript/Mobility Print grandchildren without
+// racing exec.Cmd.Wait on tracked processes.
+func startMultiChildWaiter(children []childSpec, chldCh <-chan os.Signal) (<-chan childExit, <-chan struct{}) {
+	tracked := make(map[int]string, len(children))
+	for _, c := range children {
+		if c.cmd != nil && c.cmd.Process != nil {
+			tracked[c.cmd.Process.Pid] = c.name
+		}
+	}
+	exitCh := make(chan childExit, len(tracked))
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		waitAndReapChildren(tracked, exitCh, chldCh)
+	}()
+	return exitCh, doneCh
+}
+
+func waitAndReapChildren(tracked map[int]string, exitCh chan<- childExit, chldCh <-chan os.Signal) {
+	for len(tracked) > 0 {
+		for {
+			var ws syscall.WaitStatus
+			wpid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if err == syscall.ECHILD || wpid <= 0 {
+				break
+			}
+			if name, ok := tracked[wpid]; ok {
+				delete(tracked, wpid)
+				exitCh <- childExit{name: name, err: waitStatusErr(ws)}
+			}
+		}
+		if len(tracked) == 0 {
+			break
+		}
+		if chldCh == nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		<-chldCh
+	}
+}
+
+func waitStatusErr(ws syscall.WaitStatus) error {
+	if ws.Exited() {
+		if code := ws.ExitStatus(); code != 0 {
+			return fmt.Errorf("exit status %d", code)
+		}
+		return nil
+	}
+	if ws.Signaled() {
+		return fmt.Errorf("signal: %s", ws.Signal())
+	}
 	return nil
 }

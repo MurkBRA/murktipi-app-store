@@ -124,15 +124,19 @@ jobs:
             if curl -fsS http://127.0.0.1:19225/health >/dev/null 2>&1; then
               break
             fi
-            if ! docker inspect -f '{{.State.Running}}' seleniumbase-smoke 2>/dev/null | grep -q true; then
+            RUNNING_STATE=$(docker inspect -f '{{.State.Running}}' seleniumbase-smoke 2>/dev/null || true)
+            if [ "$RUNNING_STATE" != "true" ]; then
               echo "seleniumbase-smoke exited unexpectedly before becoming healthy"
               break
             fi
             sleep 0.5
           done
-          curl -fsS http://127.0.0.1:19225/health | grep -q '"engine": "seleniumbase"'
-          curl -fsS http://127.0.0.1:19225/ | grep -q "SeleniumBase Playwright Server"
-          curl -fsS http://127.0.0.1:19225/json/version | grep -q "127.0.0.1:19225/devtools/browser/"
+          HEALTH_BODY=$(curl -fsS http://127.0.0.1:19225/health)
+          grep -q '"engine": "seleniumbase"' <<< "$HEALTH_BODY"
+          ROOT_HTML=$(curl -fsS http://127.0.0.1:19225/)
+          grep -q "SeleniumBase Playwright Server" <<< "$ROOT_HTML"
+          JSON_VER=$(curl -fsS http://127.0.0.1:19225/json/version)
+          grep -q "127.0.0.1:19225/devtools/browser/" <<< "$JSON_VER"
 
           # Verify real Playwright connect_over_cdp interaction (both HTTP discovery and direct WS)
           pip install --quiet playwright
@@ -156,6 +160,9 @@ jobs:
           PID1_UID=$(docker exec seleniumbase-smoke awk '/^Uid:/{print $2}' /proc/1/status)
           echo "PID 1 effective/real UID: ${PID1_UID}"
           test "$PID1_UID" = "65532"
+          ZOMBIE_COUNT=$(docker exec seleniumbase-smoke sh -c 'awk "\$3==\"Z\"{c++} END{print c+0}" /proc/[0-9]*/stat 2>/dev/null || echo 0')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
           echo "- Runtime PID 1 UID: **${PID1_UID}** (/config=${CFG_OWNER})" >> "$GITHUB_STEP_SUMMARY"
 
           STOP_START=$(date +%s)

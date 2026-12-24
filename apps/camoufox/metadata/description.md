@@ -38,6 +38,7 @@ If `WS_TOKEN` is set, pass it via `?token=<WS_TOKEN>`, path `/<WS_TOKEN>`, or `A
 | `DISABLE_COOP` | Disable Cross-Origin-Opener-Policy (`true`/`false`) | *(empty)* |
 | `MAIN_WORLD_EVAL` | Allow `mw:` main-world evaluation (`true`/`false`) | *(empty)* |
 | `SHM_SIZE` | Shared memory (`/dev/shm`) size | `1gb` |
+| `MEM_LIMIT` | Container memory limit (prevents host RAM exhaustion) | `2g` |
 
 ## Persistent Data
 

@@ -170,6 +170,41 @@ def test_cleanup_singleton_locks(tmp_path, monkeypatch):
     assert keep.exists()
 
 
+def test_zombie_reaper_skips_tracked_respects_grace_and_spawning(tmp_path, monkeypatch):
+    srv = _reload_server(monkeypatch)
+    for pid, comm, state, ppid in (
+        (100, "chromium (main)", "Z", 1),
+        (101, "crashpad", "Z", 1),
+        (102, "running-helper", "S", 1),
+        (103, "other-parent", "Z", 50),
+    ):
+        p = tmp_path / str(pid)
+        p.mkdir()
+        (p / "stat").write_text(f"{pid} ({comm}) {state} {ppid} 1 1 0\n", encoding="ascii")
+
+    reaped = []
+    reaper = srv.ZombieReaper(
+        grace_seconds=2.0,
+        proc_root=tmp_path,
+        my_pid=1,
+        waitpid_fn=lambda pid, flags: reaped.append((pid, flags)) or (pid, 0),
+    )
+    reaper.track(100)
+
+    # First sight records timestamps; nothing reaped yet
+    assert reaper.reap_once(now=10.0) == []
+    assert reaped == []
+
+    # Active spawn defers reaping even past grace period
+    with reaper.spawning():
+        assert reaper.reap_once(now=15.0) == []
+    assert reaped == []
+
+    # Once idle and past grace, only untracked zombie with ppid==1 (101) is reaped
+    assert reaper.reap_once(now=12.5) == [101]
+    assert reaped == [(101, getattr(srv.os, "WNOHANG", 0))]
+
+
 def test_maybe_drop_privileges_drops_ids_and_reexecs_directly(monkeypatch, tmp_path):
     srv = _reload_server(monkeypatch)
     monkeypatch.delenv("_SELENIUMBASE_PRIV_DROPPED", raising=False)

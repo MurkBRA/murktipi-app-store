@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -26,4 +27,16 @@ func signalProcessGroup(cmd *exec.Cmd, sig syscall.Signal) {
 		return
 	}
 	_ = cmd.Process.Signal(sig)
+}
+
+func registerSigChld() chan os.Signal {
+	return nil
+}
+
+func startChildWaiter(cmd *exec.Cmd, _ <-chan os.Signal) <-chan error {
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+	return waitCh
 }

@@ -4,7 +4,7 @@
 # Stage 1: Native Go cross-compilation of minimal supervisor/healthcheck binary
 # Replaces s6-overlay + bash init scripts + openssl CLI (~2 MiB static binary).
 # =============================================================================
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS supervisor-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS supervisor-builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -19,17 +19,18 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/brave-supervisor .
 
 # =============================================================================
-# Stage 2: Fetch & SHA256-verify self-contained Selkies 2.3.0 bundle + Brave key
+# Stage 2: Fetch & SHA256-verify self-contained Selkies 2.3.1 bundle + Brave key
 # Runs natively on $BUILDPLATFORM; curl/binutils never enter the runtime image.
-# Selkies 2.3.0 embeds its WebCodecs/WebAssembly web UI, Opus/PulseAudio server,
-# file transfer sidebar, clipboard, Wayland/X11 WM, Xvfb, Xwayland, and auto-TLS.
+# Selkies 2.3.1 embeds its WebCodecs/WebAssembly web UI, Opus/PulseAudio server,
+# file transfer sidebar, clipboard, Wayland/X11 WM, Xvfb, Xwayland, auto-TLS,
+# and WebSocket congestion-control pacing (0x09 fragmentation).
 # =============================================================================
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS selkies-builder
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS selkies-builder
 
 ARG TARGETARCH
-ARG SELKIES_VERSION=2.3.0
-ARG SELKIES_SHA256_AMD64=ff9a276e0396d4630eb2d54311bfda35bba62ca0bdb717cba520e755d1a42530
-ARG SELKIES_SHA256_ARM64=5c27fa6a4d2ebda71fa1ef6dbe1a9bcccd983ca177258ab423eb58463b635751
+ARG SELKIES_VERSION=2.3.1
+ARG SELKIES_SHA256_AMD64=2b8d365558fbbe7fcabc5b40dc5b1be4a2a633c2111ae1e5e354d6daa7bc8cda
+ARG SELKIES_SHA256_ARM64=e5be93502429a7b59723fe266add079c8e66522c97fe702a3e39298075c5f914
 
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
     && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
@@ -60,18 +61,20 @@ RUN set -eux; \
         https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
 
 # =============================================================================
-# Stage 3: Minimal Debian Trixie Runtime (~330 MiB vs 719 MiB upstream LSIO)
+# Stage 3: Minimal Debian Trixie Runtime with full GPU/VA-API/Vulkan/NVIDIA EGL
 # Zero firmware-nonfree, zero Qt5/Qt6, zero Breeze/KDE, zero Node/Python/git,
 # zero s6-overlay, zero systemd (via dbus-x11); keeps ALL Brave locales,
-# Selkies WebCodecs/WASM UI, real-time Opus audio, and file upload/download.
+# Selkies 2.3.1 WebCodecs/WASM UI, real-time Opus audio, file upload/download,
+# VA-API (Mesa + Intel iHD/i965 on amd64), Vulkan, NVIDIA EGL, and Noto fonts.
 # =============================================================================
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
-ARG BRAVE_VERSION=1.100.62
+ARG BRAVE_VERSION=1.101.68
 
 ENV HOME=/config \
     TITLE=Brave \
     PIXELFLUX_WAYLAND=true \
+    NVIDIA_DRIVER_CAPABILITIES=all \
     XCURSOR_THEME=Adwaita \
     CUSTOM_PORT=3000 \
     CUSTOM_HTTPS_PORT=3001 \
@@ -85,24 +88,35 @@ ENV HOME=/config \
 
 COPY --from=selkies-builder /tmp/brave-browser-archive-keyring.gpg /usr/share/keyrings/brave-browser-archive-keyring.gpg
 
-# Install Brave (with all original locales preserved) and strictly required
-# Wayland/X11/audio/clipboard/locale/timezone libs in a single RUN layer:
+# Install Brave (with all original locales preserved), Noto fonts, VA-API,
+# Vulkan, NVIDIA EGL, and strictly required Wayland/X11/audio/clipboard libs:
+# - Enable contrib/non-free/non-free-firmware for libnvidia-egl-gbm1 and Intel
+#   non-free VA-API drivers (intel-media-va-driver-non-free, i965-va-driver-shaders).
 # - Install ca-certificates first from Debian HTTP so APT trusts Brave's HTTPS repo.
 # - Explicitly specify Trixie t64 providers (libcurl4t64, libgtk-3-0t64, etc.) so
 #   APT resolves brave-browser's virtual OR-dependencies deterministically.
+# - Guard Intel-only VA-API packages on amd64 so linux/arm64 builds cleanly.
 # - dbus-x11 prevents GTK3/dconf from pulling systemd (~17 MiB + systemd CVEs saved).
 # - locales + tzdata ensure LC_ALL (e.g. pt_BR.UTF-8) and TZ (e.g. America/Sao_Paulo) work cleanly.
 RUN set -eux; \
+    sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates; \
     ARCH="$(dpkg --print-architecture)"; \
     echo "deb [arch=${ARCH} signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" \
         > /etc/apt/sources.list.d/brave-browser-release.list; \
+    EXTRA_GPU_PKGS=""; \
+    if [ "${ARCH}" = "amd64" ]; then \
+        EXTRA_GPU_PKGS="i965-va-driver-shaders intel-media-va-driver-non-free"; \
+    fi; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         brave-browser="${BRAVE_VERSION}" \
         dbus-x11 \
+        fonts-noto-color-emoji \
+        fonts-noto-core \
+        fonts-noto-mono \
         libasound2t64 \
         libatk-bridge2.0-0t64 \
         libatk1.0-0t64 \
@@ -114,15 +128,25 @@ RUN set -eux; \
         libgles2 \
         libglib2.0-0t64 \
         libgtk-3-0t64 \
+        libnvidia-egl-gbm1 \
+        libnvidia-egl-wayland1 \
         libpulse0 \
+        libva-drm2 \
+        libva-wayland2 \
+        libva-x11-2 \
+        libva2 \
         libwayland-client0 \
         libwayland-cursor0 \
         libwayland-egl1 \
         libxkbcommon-x11-0 \
         locales \
+        mesa-va-drivers \
+        mesa-vulkan-drivers \
         tzdata \
+        vainfo \
         wl-clipboard \
-        xclip; \
+        xclip \
+        ${EXTRA_GPU_PKGS}; \
     localedef -i en_US -c -f UTF-8 en_US.UTF-8; \
     localedef -i pt_BR -c -f UTF-8 pt_BR.UTF-8; \
     groupadd --gid 65532 brave; \
@@ -146,7 +170,7 @@ RUN set -eux; \
         /var/tmp/* \
         /tmp/*
 
-# Copy self-contained Selkies 2.3.0 bundle & Go supervisor
+# Copy self-contained Selkies 2.3.1 bundle & Go supervisor
 COPY --from=selkies-builder /opt/selkies /opt/selkies
 COPY --from=supervisor-builder /out/brave-supervisor /usr/local/bin/brave-supervisor
 COPY --chmod=0644 icon.png /usr/share/selkies/www/icon.png
@@ -169,7 +193,14 @@ RUN set -eux; \
     test -f /usr/share/icons/Adwaita/cursors/pointer; \
     test -f /usr/share/icons/Adwaita/cursors/text; \
     test -f /usr/share/icons/default/index.theme; \
-    command -v setpriv unshare xclip wl-copy; \
+    ls /usr/lib/*/dri/*_drv_video.so >/dev/null; \
+    ls /usr/lib/*/libvulkan_*.so >/dev/null; \
+    ls /usr/lib/*/libnvidia-egl-gbm.so* /usr/lib/*/libnvidia-egl-wayland.so* >/dev/null; \
+    if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+        test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so; \
+        test -f /usr/lib/x86_64-linux-gnu/dri/i965_drv_video.so; \
+    fi; \
+    command -v setpriv vainfo xclip wl-copy; \
     ! command -v systemctl
 
 EXPOSE 3000 3001

@@ -131,6 +131,7 @@ jobs:
 
           docker run -d \
             --name termix-smoke \
+            --init \
             --cap-drop ALL \
             --cap-add CHOWN \
             --cap-add DAC_OVERRIDE \
@@ -171,6 +172,9 @@ jobs:
           echo "starter.js UID: ${STARTER_UID} | nginx UID: ${NGINX_UID}"
           test "$STARTER_UID" = "65532"
           test "$NGINX_UID" = "65532"
+          ZOMBIE_COUNT=$(docker exec termix-smoke sh -c 'awk "\$3==\"Z\"{c++} END{print c+0}" /proc/[0-9]*/stat 2>/dev/null || echo 0')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
 
           echo "- HTTP /health (${HEALTH_CODE}), / (${INDEX_CODE}), /manifest.json (${ASSETS_CODE}), core UID **${STARTER_UID}**, nginx UID **${NGINX_UID}** verified" >> "$GITHUB_STEP_SUMMARY"
 

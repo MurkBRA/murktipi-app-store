@@ -8,9 +8,10 @@
 > | `pic-smaller` | 85,12 MiB | **6,64 MiB** | -92,2% |
 > | `email-oauth2-proxy-ui` | — | **3,59 MiB** | `FROM scratch` |
 > | `camoufox` | 215,44 MiB | **187,42 MiB** | -13,0% |
-> | `brave` (vs `lscr.io/linuxserver/brave`) | 718,69 MiB | **391,28 MiB** | -45,6% |
+> | `brave` (vs `lscr.io/linuxserver/brave`) | 718,69 MiB | **391,28 MiB**¹ | -45,6% |
 >
 > Tamanhos medidos no GHCR (camadas comprimidas, `linux/amd64`).
+> ¹ Medição pré-stack GPU; com VA-API/Vulkan/NVIDIA EGL + fontes Noto + Selkies `2.3.1`, a imagem descomprimida fica em ~1,75 GB vs ~2,90 GB do `lscr.io/linuxserver/brave`.
 
 ---
 
@@ -55,6 +56,7 @@
 - Versão do app: `ARG APP_VERSION=1.2.3` (nunca `latest`).
 - Dependências travadas: `requirements.txt` com `==`, `package-lock.json`, `go.sum`.
 - Downloads externos verificados: `echo "<sha256>  file.tar.gz" | sha256sum -c -`.
+- Exceção para bases *rolling release* (ex.: `archlinux:latest` em `packages/ayugram`): mirrors removem snapshots antigos e `pacman -Syu` quebra com digest antigo. Nesses casos, mantenha versão + SHA256 fixos nos pacotes baixados e no bundle do Selkies.
 - Atualização automática: **Dependabot** (`package-ecosystem: docker`) ou **Renovate**.
 
 ### 2.4 `.dockerignore` deny-by-default
@@ -146,8 +148,18 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
   - `playwright_captcha` grava scripts dentro de `site-packages/.../addon/scripts` → `COPY --chown` do venv (ou só desse subdiretório), ou redirecionar a escrita para um diretório gravável.
 - Quando o volume montado vem como root (ex.: `/config`), use um **supervisor** que faz `chown` e depois `setpriv --reuid=65532 --regid=65532 --clear-groups` (ver `packages/brave/priv_linux.go`).
 
-### 3.2 Processos filhos e zumbis (init)
-- Se o PID 1 cria subprocessos (navegadores, Xvfb, workers), ele precisa recolher os zumbis. Se o seu PID 1 não for um supervisor que já faz isso, use `init: true` no compose (`docker run --init`, que injeta o `tini`) ou um `tini` estático no `ENTRYPOINT`.
+### 3.2 Processos filhos e zumbis (reaper sem race condition / init)
+Todo container cujo PID 1 inicia subprocessos (navegadores, `Xvfb`, `cupsd`, `nginx`, workers) **precisa** recolher filhos órfãos (`<defunct>` / estado `Z`) que são reparentados para o PID 1. Nunca deixe isso para `cmd.Wait()` isolado:
+
+- **Supervisor Go como PID 1 (ex.: `brave`, `ayugram`, `mobility-print`):**
+  - **Não** envolva com `tini`/`init: true` se o CI exige `PID1_UID=65532` (o `tini` ficaria como PID 1 com UID `0`).
+  - Registre `SIGCHLD` **antes** de `cmd.Start()` e centralize toda a colheita em **um único loop** `syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)` (ver `registerSigChld`/`waitAndReapChildren` em `packages/brave/priv_linux.go` e `startMultiChildWaiter` em `packages/mobility-print/priv_linux.go`).
+  - **Nunca** chame `cmd.Wait()` em paralelo com `Wait4(-1, ...)` — isso cria *race condition* e pode roubar o exit code do filho monitorado.
+- **Supervisor Python como PID 1 (ex.: `camoufox`, `seleniumbase`, `zendriver`):**
+  - Use um reaper `SIGCHLD` baseado em `/proc/<pid>/stat` + `os.waitpid(pid, os.WNOHANG)` (não `waitid(P_ALL, WNOWAIT)`, que pode sofrer *starvation* atrás de um zumbi rastreado) ignorando `tracked_pids`, respeitando contexto `spawning()` e *grace period* (ex.: `2s`). Funciona de forma idêntica em **Debian glibc** e **Alpine musl**, sem interferir em `Popen.poll()`/`wait()` ou `asyncio`.
+- **Quando o PID 1 é trocado via `exec` para um runtime que não colhe zumbis (ex.: `termix` → `node`):**
+  - Ative `init: true` no `docker-compose.yml` (`--init` no `docker run` do CI), preservando `cap_drop`/`security_opt` e UID não-root nos serviços internos.
+- **Containers de processo único sem filhos (ex.: `pic-smaller`, `email-oauth2-proxy-ui`):** não precisam de reaper nem de `init: true`.
 
 ### 3.3 Encerramento limpo (SIGTERM)
 - `CMD`/`ENTRYPOINT` em **formato exec** (`["bin","arg"]`), nunca shell form.
@@ -171,9 +183,15 @@ security_opt: [no-new-privileges:true]
 - Teste um item de cada vez. Navegadores precisam de diretórios graváveis (`/tmp`, `$HOME`, perfil) e, para o sandbox nativo, de `seccomp:unconfined`. Nesse caso troque `no-new-privileges` pela detecção de sandbox descrita em 3.6.
 - Supervisores que fazem `chown` e `setpriv` como root no boot precisam de `CHOWN`, `SETUID`, `SETGID` e `DAC_OVERRIDE`; não use `cap_drop: ALL` neles.
 
-### 3.6 Navegadores em container
-- `shm_size: 1gb` no compose (Chromium/Firefox travam com 64 MB).
-- Sandbox do Chromium: com usuário não-root + `security_opt: [seccomp:unconfined]`, detecte `unshare --user` e só use `--no-sandbox` como fallback.
+### 3.6 Navegadores e streaming desktop em container
+- `shm_size: "${SHM_SIZE:-1gb}"` no compose (Chromium/Firefox travam com 64 MB).
+- **Limite de memória obrigatório:** defina `mem_limit: "${MEM_LIMIT:-2g}"` e `memswap_limit: "${MEM_LIMIT:-2g}"` (com `MEM_LIMIT` opcional no `config.json`) para evitar que abas/streams vazem ou esgotem a RAM do host.
+- Sandbox do Chromium: em containers não-root com `security_opt: [seccomp:unconfined]`, passe `--no-sandbox` explicitamente no wrapper do navegador.
+- **Streaming desktop com Selkies:** fixe **`SELKIES_VERSION >= 2.3.1`** (inclui fragmentação `0x09`, controle de congestionamento e correção de retenção de memória `mmap` da glibc).
+  - Instale stack GPU completa com guard de arquitetura (`amd64`-only para drivers Intel `iHD`/`i965`):
+    - Debian: `libva2`, `libva-drm2`, `libva-wayland2`, `libva-x11-2`, `mesa-va-drivers`, `mesa-vulkan-drivers`, `libnvidia-egl-gbm1`, `libnvidia-egl-wayland1`, `vainfo` (+ `intel-media-va-driver-non-free`, `i965-va-driver-shaders` em `amd64`).
+    - Arch: `libva`, `mesa`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `intel-media-driver`, `libva-intel-driver`, `egl-gbm`, `egl-wayland`, `libva-utils`.
+  - Exponha `NVIDIA_DRIVER_CAPABILITIES=all`, conceda `g+rw` e grupos suplementares de `/dev/dri/*` via `setpriv --groups=` (`prepareDeviceAccess` em `priv_linux.go`) e configure `SELKIES_ENABLE_DUAL_MODE=false` quando não houver TURN/STUN/WebRTC configurado, `SELKIES_COMMAND_ENABLED=true` e `SELKIES_APP_LOGS=false`.
 - Streaming WebCodecs (Selkies/KasmVNC) exige **HTTPS** (Secure Context) fora de `localhost`.
 - Inclua `tzdata` e `locales` (com `localedef`) se o usuário configurar `TZ`/`LC_ALL`.
 - Mantenha um tema de cursor (`Adwaita` + `/usr/share/icons/default/index.theme` + `XCURSOR_THEME`) em qualquer imagem com streaming de desktop.
@@ -195,9 +213,11 @@ Pipeline mínimo (ver `.github/workflows/docker-*.yml`). Rode o smoke test **com
    - ferramentas indesejadas ausentes (`! command -v git python3 systemctl ...`);
    - arquivos essenciais presentes (certificados, cursores, locales);
    - HTTP/HTTPS respondem `200`; healthcheck retorna `0`;
-   - PID 1 com UID `65532`;
+   - PID 1 com UID `65532` (ou não-root aplicável);
+   - **`ZOMBIE_COUNT=0`** em toda imagem multiprocesso (`awk '$3=="Z"{c++} END{print c+0}' /proc/[0-9]*/stat` ou `ps -eo stat`);
    - `docker stop` < 8 s com exit code `0`;
    - **teste funcional real** do endpoint principal (ex.: `/solve?url=...`).
+   - **Cuidado com `set -euo pipefail` + `grep -q`:** nunca faça `cmd | grep -q` (ou `-iq`/`-qw`) sob `pipefail`, pois `grep -q` fecha o pipe cedo e gera `SIGPIPE` (exit `141`). Capture a saída em variável e teste com here-string (`OUT=$(cmd); grep -q "pat" <<< "$OUT"`).
 5. **Trivy** (`aquasecurity/trivy-action`) — `CRITICAL,HIGH`.
 6. Push multi-arch (`linux/amd64,linux/arm64`) com `provenance: mode=max` e `sbom: true`. Para Go/Rust, cross-compile com `$BUILDPLATFORM`; só use QEMU quando o estágio final precisar executar `apt-get` ou binários da arquitetura alvo.
 7. `schedule` semanal para reconstruir com patches de segurança.

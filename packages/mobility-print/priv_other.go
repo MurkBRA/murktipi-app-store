@@ -3,7 +3,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 )
 
@@ -28,4 +30,29 @@ func chownTree(_ string, _, _ int) error {
 
 func configureCupsAdmin(_, _ string) error {
 	return nil
+}
+
+func registerSigChld() chan os.Signal {
+	return nil
+}
+
+func startMultiChildWaiter(children []childSpec, _ <-chan os.Signal) (<-chan childExit, <-chan struct{}) {
+	exitCh := make(chan childExit, len(children))
+	doneCh := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, c := range children {
+		if c.cmd == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(spec childSpec) {
+			defer wg.Done()
+			exitCh <- childExit{name: spec.name, err: spec.cmd.Wait()}
+		}(c)
+	}
+	go func() {
+		wg.Wait()
+		close(doneCh)
+	}()
+	return exitCh, doneCh
 }

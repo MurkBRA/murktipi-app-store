@@ -169,6 +169,12 @@ Gateway oficial de acesso **Zero-Trust** baseado em **WireGuard** (**Firezone Ga
 - **Runtime Oficial & NAT Masquerading:** Concede `NET_ADMIN`, monta `/dev/net/tun`, aplica `no-new-privileges:true` e os 5 `sysctls` IPv4/IPv6 exigidos pelo Firezone para criar `tun-firezone` com masquerading (`100.64.0.0/11` e `fd00:2021:1111::/107`), expõe a porta UDP padrão `52625` (`${APP_PORT}:52625/udp`, `exposable: false`) e persiste `gateway_id` e `flow_logs` em `${APP_DATA_DIR}/data:/var/lib/firezone`.
 - **Healthcheck em Loopback & Guardas `clap`:** Restringe `HEALTH_CHECK_ADDR` a `127.0.0.1:8080`, verifica simultaneamente a interface `tun-firezone` e `/healthz`, e protege variáveis tipadas (`FIREZONE_API_URL`, `FIREZONE_LOG_FORMAT`, `RUST_LOG`, `FIREZONE_NO_TELEMETRY`) contra strings vazias via `${VAR:-default}`.
 
+### 23. 🕶️ [CloakBrowser](apps/cloakbrowser)
+Multiplexador CDP stealth oficial (**CloakBrowser** `cloakhq/cloakbrowser:0.8.1`) em container único (`amd64`/`arm64`), com patches de fingerprint em nível de código-fonte, perfis persistentes por seed em `/profiles`, cache do binário em `/root/.cloakbrowser` e suporte a cookies de terceiros para **Playwright**, **Puppeteer**, **Node-RED** e **n8n**.
+
+- **Porta e Rede:** Expõe `${APP_PORT}:9222` (porta padrão do host `9227`) na rede `tipi_main_network`, com comunicação interna em `http://cloakbrowser:9222` sem depender da porta publicada no host.
+- **Configuração Direta:** `CLOAKBROWSER_LICENSE_KEY` obrigatória e mascarada, seleção de canal (`CLOAKBROWSER_RELEASE_CHANNEL`: `stable` ou `preview`), `CLOAKSERVE_IDLE_TIMEOUT` opcional (padrão `300` segundos), `SHM_SIZE` opcional (padrão `2g`), limites `mem_limit`/`memswap_limit` de `2g`, `CONTAINER_NAME` configurável e healthcheck em `GET /` (evitando acordar o Chromium ocioso).
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -218,7 +224,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_defguard.py`: Testes específicos do Defguard (stack oficial `defguard:2.2.1`, `defguard-proxy:2.2.1`, `gateway:2.2.0` e `postgres:18.7-alpine` em `/var/lib/postgresql`, portas `8000` / `8089 -> 8080` / `51820/udp`, auto-adoção dinâmica `DEFGUARD_ADOPT_EDGE`/`DEFGUARD_ADOPT_GATEWAY`, senha aleatória `DEFGUARD_DB_PASSWORD`, healthchecks `/dev/tcp` sem deadlock e `logo.jpg`).
 - `tests/test_openziti.py`: Testes específicos do OpenZiti (stack oficial `openziti/ziti-controller:2.0.9` + `openziti/ziti-router:2.0.9` com ZAC embutido em `/zac/`, porta `1280` com `exposable: false` e `ZITI_ROUTER_PORT` `3022`, regex FQDN/IPv4, SANs dinâmicos + `ZITI_ROUTER_IP_OVERRIDE`, detecção `.cert` + match exato no `router-init`, escape `$$` nos entrypoints, senha `random` `ZITI_PWD` e `logo.jpg`).
 - `tests/test_firezone.py`: Testes específicos do Firezone (imagem oficial `ghcr.io/firezone/gateway:1.6.7`, porta UDP `52625 -> 52625/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `no-new-privileges:true`, 5 `sysctls` IPv4/IPv6, persistência `/var/lib/firezone`, `HEALTH_CHECK_ADDR=127.0.0.1:8080`, healthcheck `tun-firezone` + `/healthz`, guardas `${VAR:-default}` para `clap` v4 e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-062`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_cloakbrowser.py`: Testes específicos do CloakBrowser (imagem oficial `cloakhq/cloakbrowser:0.8.1`, mapeamento `9227 -> 9222`, `CLOAKBROWSER_LICENSE_KEY` obrigatória e mascarada, `CLOAKBROWSER_RELEASE_CHANNEL`, `CLOAKSERVE_IDLE_TIMEOUT`, volumes de perfis e cache, healthcheck em `GET /` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-063`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

@@ -49,6 +49,7 @@ If `WS_TOKEN` is set, pass `headers: { Authorization: "Bearer <WS_TOKEN>" }`, qu
 | `BLOCK_IMAGES` | Disable image loading (`true`/`false`) | *(empty)* |
 | `DISABLE_CSP` | Bypass Content-Security-Policy headers (`true`/`false`) | *(empty)* |
 | `SHM_SIZE` | Shared memory (`/dev/shm`) size | `1gb` |
+| `MEM_LIMIT` | Container memory limit (prevents host RAM exhaustion) | `2g` |
 
 ## Persistent Data
 

@@ -21,7 +21,7 @@ def test_camoufox_config_fields_and_secrets(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "0.5.9"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 11
+    assert config["tipi_version"] >= 13
     assert set(config["categories"]) == {"development", "automation", "utilities"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
 
@@ -53,6 +53,7 @@ def test_camoufox_config_fields_and_secrets(get_app_config):
         "DISABLE_COOP",
         "MAIN_WORLD_EVAL",
         "SHM_SIZE",
+        "MEM_LIMIT",
     }
     assert set(fields_by_var.keys()) == expected_vars
 
@@ -85,6 +86,8 @@ def test_camoufox_compose_structure_and_passthrough(get_app_config, get_app_comp
     assert svc.get("container_name") == "${CONTAINER_NAME:-camoufox}"
     assert svc.get("restart") == "unless-stopped"
     assert svc.get("shm_size") == "${SHM_SIZE:-1gb}"
+    assert svc.get("mem_limit") == "${MEM_LIMIT:-2g}"
+    assert svc.get("memswap_limit") == "${MEM_LIMIT:-2g}"
 
     ports = [str(p) for p in svc.get("ports", [])]
     assert ports == ["${APP_PORT}:9223"]

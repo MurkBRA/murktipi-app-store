@@ -7,6 +7,8 @@ services:
     container_name: "${CONTAINER_NAME:-camoufox}"
     restart: unless-stopped
     shm_size: "${SHM_SIZE:-1gb}"
+    mem_limit: "${MEM_LIMIT:-2g}"
+    memswap_limit: "${MEM_LIMIT:-2g}"
     ports:
       - "${APP_PORT}:9223"
     volumes:

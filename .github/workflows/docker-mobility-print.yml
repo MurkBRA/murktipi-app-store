@@ -144,7 +144,8 @@ jobs:
 
           # Verify CUPS config was seeded into empty bind mount and CUPS admin user exists in lpadmin
           test -s "${TMP_DIR}/cups-config/cupsd.conf"
-          docker exec mobility-smoke id -nG printadmin | grep -qw lpadmin
+          ADMIN_GROUPS=$(docker exec mobility-smoke id -nG printadmin)
+          grep -qw lpadmin <<< "$ADMIN_GROUPS"
 
           # Verify mobility-print runs as non-root UID 65532 and does not inherit CUPS_ADMIN_PASSWORD
           MOB_UID=$(docker exec mobility-smoke sh -c 'for p in /proc/[0-9]*; do if [ -r "$p/comm" ] && [ "$(cat "$p/comm")" = "mobility-print" ]; then awk "/^Uid:/{print \$2}" "$p/status"; break; fi; done')
@@ -160,6 +161,9 @@ jobs:
             done
             test "$found" = "1"
           '
+          ZOMBIE_COUNT=$(docker exec mobility-smoke sh -c 'awk "\$3==\"Z\"{c++} END{print c+0}" /proc/[0-9]*/stat 2>/dev/null || echo 0')
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
 
           # Verify built-in Go healthcheck passes
           docker exec mobility-smoke /usr/local/bin/mobility-print-supervisor -healthcheck
