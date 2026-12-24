@@ -3,7 +3,7 @@ x-runtipi:
 
 services:
   brave:
-    image: ghcr.io/murkbra/brave:1.100.62
+    image: ghcr.io/murkbra/brave:1.101.68
     container_name: "${CONTAINER_NAME:-brave}"
     restart: unless-stopped
     shm_size: "${SHM_SIZE:-1gb}"

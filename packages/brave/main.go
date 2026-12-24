@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -259,7 +261,10 @@ func buildSelkiesConfig(configDir string, baseEnv []string, getenv func(string) 
 	setDefault("XDG_CACHE_HOME", filepath.Join(configDir, ".cache"))
 	setDefault("XCURSOR_THEME", "Adwaita")
 	setDefault("SELKIES_WM", "true")
+	setDefault("SELKIES_WM_DECORATIONS", "false")
 	setDefault("SELKIES_APP_RESTART", "true")
+	setDefault("SELKIES_APP_LOGS", "false")
+	setDefault("SELKIES_COMMAND_ENABLED", "true")
 	setDefault("SELKIES_AUDIO_ENABLED", "true")
 	setDefault("SELKIES_FILE_TRANSFERS", "upload,download")
 	setDefault("SELKIES_UI_SIDEBAR_SHOW_FILES", "true")
@@ -276,6 +281,18 @@ func buildSelkiesConfig(configDir string, baseEnv []string, getenv func(string) 
 	setDefault("FAKE_UDEV_LIB", "/opt/selkies/lib/selkies/preload/libudev.so.1.0.0-fake")
 	setDefault("NO_AT_BRIDGE", "1")
 	setDefault("__GL_SYNC_TO_VBLANK", "0")
+
+	if isWebRTCConfigured(getenv) {
+		setDefault("SELKIES_MODE", "webrtc")
+		setDefault("SELKIES_ENABLE_DUAL_MODE", "true")
+	} else {
+		setDefault("SELKIES_ENABLE_DUAL_MODE", "false")
+	}
+
+	renderNodes, _ := filepath.Glob("/dev/dri/renderD*")
+	slices.Sort(renderNodes)
+	_, nvidiaErr := exec.LookPath("nvidia-smi")
+	applyGPUDefaults(envMap, wayland, runtime.GOARCH, renderNodes, pathExists, nvidiaErr == nil, probeVAAPIDriver)
 
 	if lcAll := strings.TrimSpace(getenv("LC_ALL")); lcAll != "" {
 		envMap["LC_ALL"] = lcAll
@@ -297,6 +314,135 @@ func buildSelkiesConfig(configDir string, baseEnv []string, getenv func(string) 
 		outEnv = append(outEnv, k+"="+v)
 	}
 	return selkiesConfig{Args: args, Env: outEnv}
+}
+
+var webrtcEnvVars = []string{
+	"SELKIES_RTC_CONFIG_JSON",
+	"SELKIES_TURN_REST_URI",
+	"SELKIES_TURN_REST_API_KEY",
+	"SELKIES_TURN_REST_USERNAME",
+	"SELKIES_TURN_HOST",
+	"SELKIES_TURN_PORT",
+	"SELKIES_TURN_PROTOCOL",
+	"SELKIES_TURN_TLS",
+	"SELKIES_TURN_SHARED_SECRET",
+	"SELKIES_TURN_USERNAME",
+	"SELKIES_TURN_PASSWORD",
+	"SELKIES_STUN_HOST",
+	"SELKIES_STUN_PORT",
+	"SELKIES_WEBRTC_PUBLIC_IP",
+	"SELKIES_ENABLE_CLOUDFLARE_TURN",
+	"SELKIES_CLOUDFLARE_TURN_TOKEN_ID",
+	"SELKIES_CLOUDFLARE_TURN_API_TOKEN",
+}
+
+func isWebRTCConfigured(getenv func(string) string) bool {
+	if strings.EqualFold(strings.TrimSpace(getenv("SELKIES_MODE")), "webrtc") {
+		return true
+	}
+	for _, k := range webrtcEnvVars {
+		if strings.TrimSpace(getenv(k)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func applyGPUDefaults(
+	envMap map[string]string,
+	wayland bool,
+	goarch string,
+	renderNodes []string,
+	exists func(string) bool,
+	hasNvidia bool,
+	probeVA func(device, driver string) bool,
+) {
+	if len(renderNodes) == 0 {
+		return
+	}
+
+	setIfUnset := func(k, v string) {
+		if strings.TrimSpace(envMap[k]) == "" {
+			envMap[k] = v
+		}
+	}
+
+	if !hasNvidia && exists("/dev/dri/renderD128") && !exists("/dev/dri/renderD129") {
+		if strings.TrimSpace(envMap["DRI_NODE"]) == "" && strings.TrimSpace(envMap["SELKIES_ENCODE_DRI"]) == "" {
+			envMap["DRI_NODE"] = "/dev/dri/renderD128"
+		}
+		if wayland && strings.TrimSpace(envMap["DRINODE"]) == "" && strings.TrimSpace(envMap["SELKIES_RENDER_DRI"]) == "" {
+			envMap["DRINODE"] = "/dev/dri/renderD128"
+		}
+	}
+
+	if goarch == "amd64" &&
+		strings.TrimSpace(envMap["AUTO_GPU"]) == "" &&
+		strings.TrimSpace(envMap["SELKIES_AUTO_GPU"]) == "" &&
+		strings.TrimSpace(envMap["DRI_NODE"]) == "" &&
+		strings.TrimSpace(envMap["DRINODE"]) == "" &&
+		strings.TrimSpace(envMap["SELKIES_ENCODE_DRI"]) == "" &&
+		strings.TrimSpace(envMap["SELKIES_RENDER_DRI"]) == "" {
+		setIfUnset("AUTO_GPU", "true")
+		setIfUnset("SELKIES_AUTO_GPU", "true")
+	}
+
+	if goarch == "amd64" && !hasNvidia && strings.TrimSpace(envMap["LIBVA_DRIVER_NAME"]) == "" && probeVA != nil {
+		encDev := strings.TrimSpace(envMap["SELKIES_ENCODE_DRI"])
+		if encDev == "" {
+			encDev = strings.TrimSpace(envMap["DRI_NODE"])
+		}
+		if encDev == "" && (strings.EqualFold(envMap["AUTO_GPU"], "true") || strings.EqualFold(envMap["SELKIES_AUTO_GPU"], "true")) {
+			encDev = renderNodes[0]
+		}
+		if encDev != "" && !probeVA(encDev, "iHD") && probeVA(encDev, "i965") {
+			envMap["LIBVA_DRIVER_NAME"] = "i965"
+		}
+	}
+}
+
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func probeVAAPIDriver(device, driver string) bool {
+	vainfoBin, err := exec.LookPath("vainfo")
+	if err != nil {
+		return false
+	}
+	cmd := exec.Command(vainfoBin, "--display", "drm", "--device", device)
+	cmd.Env = append(os.Environ(), "LIBVA_DRIVER_NAME="+driver)
+	return cmd.Run() == nil
+}
+
+func dedupeSortedGIDs(gids []int) []int {
+	if len(gids) == 0 {
+		return nil
+	}
+	cp := slices.Clone(gids)
+	slices.Sort(cp)
+	return slices.Compact(cp)
+}
+
+func buildSetprivArgs(setprivBin, exe string, uid, gid int, suppGIDs []int, extraArgs []string) []string {
+	argv := []string{
+		setprivBin,
+		fmt.Sprintf("--reuid=%d", uid),
+		fmt.Sprintf("--regid=%d", gid),
+	}
+	cleaned := dedupeSortedGIDs(suppGIDs)
+	if len(cleaned) > 0 {
+		parts := make([]string, len(cleaned))
+		for i, g := range cleaned {
+			parts[i] = strconv.Itoa(g)
+		}
+		argv = append(argv, "--groups="+strings.Join(parts, ","))
+	} else {
+		argv = append(argv, "--clear-groups")
+	}
+	argv = append(argv, exe)
+	return append(argv, extraArgs...)
 }
 
 func stripSelkiesPreloads(raw string) string {
