@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # Silver/updater binaries (pc-mobility-print, pc-updater, updaterconfigtool =
 # ~20.5 MiB) are omitted because mobility-print runs directly under Go PID 1.
 # =============================================================================
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS papercut-builder
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS papercut-builder
 
 ARG MOBILITY_PRINT_VERSION=1.0.4309
 ARG MOBILITY_PRINT_SHA256=c9c79d65e5d5be82cb07bb9bc9293167ec86274b6fe8421be3985a12ed0eb062
@@ -71,7 +71,7 @@ RUN set -eux; \
 # Stage 3: Minimal Debian Trixie Runtime (CUPS + Ghostscript + Mobility Print)
 # Zero Python 3, zero supervisord, zero sudo, zero wget, zero iptables/iproute2.
 # =============================================================================
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 ARG MOBILITY_PRINT_VERSION=1.0.4309
 
