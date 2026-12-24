@@ -137,8 +137,10 @@ jobs:
             fi
             sleep 0.5
           done
-          curl -fsS -I http://127.0.0.1:13003/ | grep -iq "200"
-          curl -kfsS -I https://127.0.0.1:13004/ | grep -iq "200"
+          HTTP_HEADERS=$(curl -fsS -I http://127.0.0.1:13003/)
+          grep -iq "200" <<< "$HTTP_HEADERS"
+          HTTPS_HEADERS=$(curl -kfsS -I https://127.0.0.1:13004/)
+          grep -iq "200" <<< "$HTTPS_HEADERS"
           test -s "${TMP_CFG}/ssl/cert.pem"
           test -s "${TMP_CFG}/ssl/cert.key"
           docker exec brave-smoke /usr/local/bin/brave-supervisor -healthcheck
@@ -146,8 +148,11 @@ jobs:
           TZ_OFFSET=$(docker exec brave-smoke date +%z)
           echo "Container TZ offset: ${TZ_OFFSET}"
           test "$TZ_OFFSET" = "-0300"
-          docker exec brave-smoke locale -a | grep -iq "pt_br"
-          docker exec brave-smoke selkies --version | grep -q "2.3.1"
+          LOCALES_OUT=$(docker exec brave-smoke locale -a)
+          grep -iq "pt_br" <<< "$LOCALES_OUT"
+          SELKIES_VER=$(docker exec brave-smoke selkies --version)
+          echo "$SELKIES_VER"
+          grep -q "2.3.1" <<< "$SELKIES_VER"
           docker exec brave-smoke sh -c 'grep -q -- "--no-sandbox" /usr/local/bin/wrapped-brave'
 
           CFG_OWNER=$(stat -c '%u:%g' "$TMP_CFG")
