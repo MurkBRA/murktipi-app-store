@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # =============================================================================
 # Stage 2: Fetch & SHA256-verify self-contained Selkies 2.3.1 bundle
 # =============================================================================
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS selkies-builder
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS selkies-builder
 
 ARG SELKIES_VERSION=2.3.1
 ARG SELKIES_SHA256_AMD64=2b8d365558fbbe7fcabc5b40dc5b1be4a2a633c2111ae1e5e354d6daa7bc8cda
