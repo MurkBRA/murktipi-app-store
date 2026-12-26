@@ -2321,6 +2321,7 @@ def test_reg_068_stirling_pdf_complete_slim_image_and_deduplication(repo_root, g
     assert "-PbundleOnnxRuntime=true" in df_text
     assert "find /out/app/classes/static -type f \\( -name '*.gz' -o -name '*.br' \\) -delete" in df_text
     assert "ln -s /app/classes/static/fonts /usr/share/fonts/truetype/stirling" in df_text
+    assert "java.compiler" in df_text
     assert "for d in /layers/dependencies /layers/snapshot-dependencies /layers/application; do" in df_text
     assert "LD_LIBRARY_PATH=/opt/jre/lib:/opt/jre/lib/server ldd" in df_text
     assert "fonts-noto-extra" not in df_text.split("apt-get install")[1].split(";")[0]
