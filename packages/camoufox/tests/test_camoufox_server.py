@@ -328,3 +328,60 @@ def test_zombie_reaper_skips_tracked_respects_grace_and_spawning(monkeypatch, tm
         assert reaper.reap_once(now=15.0) == []
     assert reaper.reap_once(now=12.5) == [101]
     assert reaped == [(101, getattr(os, "WNOHANG", 0))]
+
+
+def test_zombie_reaper_sigchld_handler_is_lock_free(monkeypatch, tmp_path):
+    server = _import_server_with_stubs(monkeypatch)
+    reaper = server.ZombieReaper(
+        proc_root=tmp_path,
+        my_pid=1,
+        waitpid_fn=lambda pid, flags: (pid, 0),
+    )
+
+    def fail_set():
+        raise AssertionError("SIGCHLD handler must not call Event.set()")
+
+    monkeypatch.setattr(reaper._wake, "set", fail_set)
+
+    writes = []
+    monkeypatch.setattr(server.os, "write", lambda fd, data: writes.append((fd, data)) or len(data))
+
+    reaper._on_sigchld(17, None)
+    assert writes == []
+
+    reaper._wake_w = 99
+    reaper._on_sigchld(17, None)
+    assert writes == [(99, b"\x01")]
+
+    def raise_oserror(_fd, _data):
+        raise OSError("pipe full")
+
+    monkeypatch.setattr(server.os, "write", raise_oserror)
+    reaper._on_sigchld(17, None)
+
+
+def test_zombie_reaper_start_stop_restores_sigchld_and_closes_pipe(monkeypatch, tmp_path):
+    import signal
+
+    if os.name != "posix" or not hasattr(signal, "SIGCHLD"):
+        return
+
+    server = _import_server_with_stubs(monkeypatch)
+    prev = signal.getsignal(signal.SIGCHLD)
+    reaper = server.ZombieReaper(
+        poll_interval=0.2,
+        proc_root=tmp_path,
+        my_pid=1,
+        waitpid_fn=lambda pid, flags: (pid, 0),
+    )
+    reaper.start()
+    try:
+        assert reaper._wake_r is not None and reaper._wake_w is not None
+        assert signal.getsignal(signal.SIGCHLD) == reaper._on_sigchld
+        reaper._on_sigchld(signal.SIGCHLD, None)
+    finally:
+        reaper.stop()
+
+    assert signal.getsignal(signal.SIGCHLD) == prev
+    assert reaper._wake_r is None and reaper._wake_w is None
+
