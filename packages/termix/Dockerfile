@@ -44,7 +44,7 @@ RUN set -eux; \
 # never ships a second 142 MiB copy of plugins & backend, strips 57 MiB of
 # plugin sourcemaps, and drops 43.8 MiB of unused drizzle-kit snapshot JSONs.
 # =============================================================================
-FROM --platform=$BUILDPLATFORM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS js-builder
+FROM --platform=$BUILDPLATFORM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS js-builder
 
 ARG PLUGIN_PROFILE=standard
 
