@@ -938,7 +938,7 @@ def test_reg_037_inter_container_communication_uses_container_name_and_port(app_
 def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app_compose):
     """[REG-038] Prioritize existing official upstream images; custom packages/ or ghcr.io/murkbra
     builds are restricted to apps with no official upstream image or explicit slim custom builds."""
-    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller", "seleniumbase", "termix", "zendriver"}
+    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller", "seleniumbase", "stirling-pdf", "termix", "zendriver"}
 
     for app_id in app_ids:
         compose = get_app_compose(app_id)
@@ -2287,6 +2287,45 @@ def test_reg_067_arr_mcp_official_image_env_guards_and_healthcheck(repo_root, ge
 
     assert not (repo_root / "packages" / "arr-mcp").exists()
     assert not (repo_root / ".github" / "workflows" / "docker-arr-mcp.yml").exists()
+
+
+def test_reg_068_stirling_pdf_complete_slim_image_and_deduplication(repo_root, get_app_config, get_app_compose):
+    """[REG-068] Stirling-PDF must keep full :proprietary features (login/security, Ghostscript,
+    QPDF, Poppler, Tesseract OCR eng/deu/fra/por/chi_sim/osd, OCRmyPDF, ONNX engine) on a slim
+    debian:trixie-slim + custom jlink JRE 25 image while eliminating .gz/.br static duplicates,
+    4x font duplication (single symlink /usr/share/fonts/truetype/stirling), duplicate JavaCPP
+    Tesseract natives (-PtesseractPlatforms=none), pre-baked ffdetr.onnx, and curl."""
+    cfg = get_app_config("stirling-pdf")
+    compose = get_app_compose("stirling-pdf")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-068] Expected bare X.Y.Z version, got '{version}'"
+    assert cfg.get("port") == 8082
+    assert cfg.get("exposable") is True
+    assert cfg.get("supported_architectures") == ["amd64", "arm64"]
+
+    svc = compose["services"]["stirling-pdf"]
+    assert svc["image"] == f"ghcr.io/murkbra/stirling-pdf:{version}"
+    assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:8080"]
+    assert svc["mem_limit"] == "${MEM_LIMIT:-4g}"
+    assert svc["memswap_limit"] == "${MEM_LIMIT:-4g}"
+    assert svc["x-runtipi"] == {"is_main": True, "internal_port": 8080}
+    assert svc["healthcheck"]["test"][:2] == ["CMD", "python3"]
+
+    df_path = repo_root / "packages" / "stirling-pdf" / "Dockerfile"
+    df_text = df_path.read_text(encoding="utf-8")
+    assert "debian:trixie-slim@sha256:" in df_text
+    assert "eclipse-temurin:25-jdk-noble@sha256:" in df_text
+    assert "DISABLE_ADDITIONAL_FEATURES=false" in df_text
+    assert "-PtesseractPlatforms=none" in df_text
+    assert "-PbundleOnnxRuntime=true" in df_text
+    assert "find /out/app/classes/static -type f \\( -name '*.gz' -o -name '*.br' \\) -delete" in df_text
+    assert "ln -s /app/classes/static/fonts /usr/share/fonts/truetype/stirling" in df_text
+    assert "LD_LIBRARY_PATH=/opt/jre/lib:/opt/jre/lib/server ldd" in df_text
+    assert "fonts-noto-extra" not in df_text.split("apt-get install")[1].split(";")[0]
+    assert "fonts-noto-cjk" not in df_text.split("apt-get install")[1].split(";")[0]
+    assert "ffdetr.onnx" in df_text and "huggingface.co" not in df_text
+    assert (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").exists()
 
 
 

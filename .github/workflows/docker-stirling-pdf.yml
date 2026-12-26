@@ -1,0 +1,297 @@
+name: Build & Publish Stirling-PDF (Complete Slim)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'packages/stirling-pdf/**'
+      - 'apps/stirling-pdf/config.json'
+      - 'apps/stirling-pdf/docker-compose.yml'
+      - '.github/workflows/docker-stirling-pdf.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'packages/stirling-pdf/**'
+      - 'apps/stirling-pdf/config.json'
+      - 'apps/stirling-pdf/docker-compose.yml'
+      - '.github/workflows/docker-stirling-pdf.yml'
+  schedule:
+    # Weekly rebuild to pick up Debian Trixie, JDK 25, and Python security patches
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: murkbra/stirling-pdf
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve & verify app version
+        id: appver
+        run: |
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('apps/stirling-pdf/config.json'))['version'])")
+          DF_VERSION=$(python3 -c "import re; print(re.search(r'ARG STIRLING_VERSION=([0-9.]+)', open('packages/stirling-pdf/Dockerfile').read()).group(1))")
+          if [ "$APP_VERSION" != "$DF_VERSION" ]; then
+            echo "Version mismatch: config.json=$APP_VERSION Dockerfile=$DF_VERSION" >&2
+            exit 1
+          fi
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing ghcr.io/${{ env.IMAGE_NAME }}:$APP_VERSION"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local linux/amd64 image for verification & Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/stirling-pdf
+          file: packages/stirling-pdf/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: stirling-pdf:ci-test
+          build-args: |
+            STIRLING_VERSION=${{ steps.appver.outputs.version }}
+          cache-from: type=gha,scope=stirling-pdf
+          cache-to: type=gha,mode=max,scope=stirling-pdf
+
+      - name: Report image size and run runtime smoke tests
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect stirling-pdf:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "Uncompressed image size (amd64): ${IMAGE_SIZE_MIB} MiB"
+          echo "### Stirling-PDF Complete Slim Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+          docker images stirling-pdf:ci-test
+          docker history --no-trunc=false stirling-pdf:ci-test
+
+          echo "=== Step A: Verify pruned contents & full CLI toolset ==="
+          docker run --rm --entrypoint bash stirling-pdf:ci-test -c '
+            set -euo pipefail
+            ! command -v curl
+            ! test -e /opt/stirling/preinstalled-models/ffdetr.onnx
+            test -L /usr/share/fonts/truetype/stirling
+            test "$(find /app/classes/static -type f \( -name "*.gz" -o -name "*.br" \) | wc -l)" = "0"
+            test "$(find /app/lib -name "jpdfium-natives-linux-x64-*.jar" | wc -l)" = "1"
+            test "$(find /app/lib -name "jpdfium-natives-darwin-*.jar" -o -name "jpdfium-natives-windows-*.jar" -o -name "jpdfium-natives-linux-arm64-*.jar" | wc -l)" = "0"
+            test "$(find /app/lib -name "tesseract-*-linux-*.jar" -o -name "leptonica-*-linux-*.jar" | wc -l)" = "0"
+            test "$(find /app/lib -name "onnxruntime-*.jar" | wc -l)" = "1"
+            java -version
+            gs --version
+            qpdf --version
+            ocrmypdf --version
+            pdftoppm -v 2>&1 | head -n 1
+            unpaper --version
+            pngquant --version
+            LANGS="$(tesseract --list-langs)"
+            for l in eng deu fra por chi_sim osd; do
+              printf "%s\n" "$LANGS" | grep -qx "$l"
+            done
+          '
+
+          echo "=== Step B: Boot container & test HTTP, compression, fonts, OCR, and shutdown ==="
+          TMP_BASE=$(mktemp -d)
+          mkdir -p "$TMP_BASE"/{configs,logs,customFiles,pipeline,storage,tessdata}
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== stirling-pdf-smoke logs on failure ==="
+              docker logs stirling-pdf-smoke 2>&1 || true
+            fi
+            docker rm -f stirling-pdf-smoke >/dev/null 2>&1 || true
+            sudo rm -rf "$TMP_BASE"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name stirling-pdf-smoke \
+            --memory 3g \
+            -e TZ=America/Sao_Paulo \
+            -e PUID=1000 \
+            -e PGID=1000 \
+            -e SECURITY_ENABLELOGIN=false \
+            -p 127.0.0.1:18082:8080 \
+            -v "${TMP_BASE}/configs:/configs" \
+            -v "${TMP_BASE}/logs:/logs" \
+            -v "${TMP_BASE}/customFiles:/customFiles" \
+            -v "${TMP_BASE}/pipeline:/pipeline" \
+            -v "${TMP_BASE}/storage:/storage" \
+            -v "${TMP_BASE}/tessdata:/usr/share/tessdata" \
+            stirling-pdf:ci-test
+
+          READY=0
+          for _ in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:18082/api/v1/info/status >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" = "1"
+
+          STATUS_BODY=$(curl -fsS http://127.0.0.1:18082/api/v1/info/status)
+          echo "Status response: ${STATUS_BODY}"
+          grep -q "UP" <<< "$STATUS_BODY"
+
+          INDEX_HEADERS=$(curl -fsS -D - -o /dev/null -H 'Accept-Encoding: gzip' http://127.0.0.1:18082/)
+          echo "Root HTTP headers verified"
+          grep -qi "^HTTP/.* 200" <<< "$INDEX_HEADERS"
+          grep -qi "^content-encoding:.*gzip" <<< "$INDEX_HEADERS"
+
+          FONT_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/fonts/NotoSans-Regular.ttf)
+          echo "Font HTTP status: ${FONT_CODE}"
+          test "$FONT_CODE" = "200"
+
+          # Verify runtime Python healthcheck inside container
+          docker exec stirling-pdf-smoke python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/api/v1/info/status', timeout=8).status == 200"
+
+          # Real functional test: generate a 1-page PDF with Ghostscript and run OCR (eng+por)
+          docker exec stirling-pdf-smoke gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile=/tmp/smoke-in.pdf \
+            -c "<< /PageSize [595 842] >> setpagedevice /Helvetica findfont 28 scalefont setfont 72 720 moveto (Stirling PDF Smoke Test 2026) show showpage"
+          docker exec -i stirling-pdf-smoke python3 - <<'PY'
+          import urllib.request, uuid
+          boundary = uuid.uuid4().hex
+          pdf = open("/tmp/smoke-in.pdf", "rb").read()
+          parts = []
+          for name, val in [("languages", "eng"), ("languages", "por"), ("ocrType", "force-ocr"), ("ocrRenderType", "hocr")]:
+              parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n".encode())
+          parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"fileInput\"; filename=\"smoke.pdf\"\r\nContent-Type: application/pdf\r\n\r\n".encode() + pdf + b"\r\n")
+          parts.append(f"--{boundary}--\r\n".encode())
+          body = b"".join(parts)
+          req = urllib.request.Request(
+              "http://127.0.0.1:8080/api/v1/misc/ocr-pdf",
+              data=body,
+              headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=120) as resp:
+              out = resp.read()
+              assert resp.status == 200, f"OCR status {resp.status}"
+              assert out.startswith(b"%PDF-"), "OCR output is not a PDF"
+              assert len(out) > 500, f"OCR output too small: {len(out)}"
+              print(f"OCR smoke test OK: {len(out)} bytes")
+          PY
+
+          CONFIG_OWNER=$(stat -c '%u:%g' "${TMP_BASE}/configs")
+          echo "/configs bind mount owner: ${CONFIG_OWNER}"
+          test "$CONFIG_OWNER" = "1000:1000"
+
+          ZOMBIE_COUNT=$(docker exec stirling-pdf-smoke awk '$3=="Z"{c++} END{print c+0}' /proc/[0-9]*/stat 2>/dev/null || echo 0)
+          echo "Zombie processes: ${ZOMBIE_COUNT}"
+          test "$ZOMBIE_COUNT" = "0"
+
+          STOP_START=$(date +%s)
+          docker stop stirling-pdf-smoke
+          STOP_END=$(date +%s)
+          STOP_ELAPSED=$((STOP_END - STOP_START))
+          EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' stirling-pdf-smoke)
+          echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
+          echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- HTTP status, gzip compression, font serving, and real OCR (eng+por) verified" >> "$GITHUB_STEP_SUMMARY"
+          test "$EXIT_CODE" = "0" -o "$EXIT_CODE" = "143"
+          test "$STOP_ELAPSED" -lt 15
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'stirling-pdf:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.appver.outputs.version }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - name: Build and push multi-arch image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/stirling-pdf
+          file: packages/stirling-pdf/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            STIRLING_VERSION=${{ steps.appver.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=stirling-pdf
+          cache-to: type=gha,mode=max,scope=stirling-pdf
+
+      - name: Report compressed GHCR layer sizes
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          ver = "${{ steps.appver.outputs.version }}"
+          tok = os.environ["GHCR_TOKEN"]
+          import base64
+          auth = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+          # Exchange for GHCR pull token
+          t_req = urllib.request.Request(
+              "https://ghcr.io/token?service=ghcr.io&scope=repository:murkbra/stirling-pdf:pull",
+              headers={"Authorization": f"Basic {auth}"},
+          )
+          bearer = json.loads(urllib.request.urlopen(t_req).read())["token"]
+          idx_req = urllib.request.Request(
+              f"https://ghcr.io/v2/murkbra/stirling-pdf/manifests/{ver}",
+              headers={
+                  "Authorization": f"Bearer {bearer}",
+                  "Accept": "application/vnd.oci.image.index.v1+json",
+              },
+          )
+          idx = json.loads(urllib.request.urlopen(idx_req).read())
+          summary = os.environ["GITHUB_STEP_SUMMARY"]
+          with open(summary, "a", encoding="utf-8") as f:
+              f.write("\n### Published GHCR Compressed Sizes (vs 666.7 MiB upstream)\n")
+              for m in idx.get("manifests", []):
+                  plat = m.get("platform", {})
+                  if plat.get("os") != "linux" or plat.get("architecture") not in ("amd64", "arm64"):
+                      continue
+                  mf_req = urllib.request.Request(
+                      f"https://ghcr.io/v2/murkbra/stirling-pdf/manifests/{m['digest']}",
+                      headers={
+                          "Authorization": f"Bearer {bearer}",
+                          "Accept": "application/vnd.oci.image.manifest.v1+json",
+                      },
+                  )
+                  mf = json.loads(urllib.request.urlopen(mf_req).read())
+                  total_mib = sum(l["size"] for l in mf["layers"]) / (1024 * 1024)
+                  line = f"- `linux/{plat['architecture']}`: **{total_mib:.1f} MiB** ({len(mf['layers'])} layers)\n"
+                  print(line.strip())
+                  f.write(line)
+          PY

@@ -1,0 +1,42 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  stirling-pdf:
+    image: ghcr.io/murkbra/stirling-pdf:3.6.3
+    container_name: "${CONTAINER_NAME:-stirling-pdf}"
+    restart: unless-stopped
+    mem_limit: "${MEM_LIMIT:-4g}"
+    memswap_limit: "${MEM_LIMIT:-4g}"
+    ports:
+      - "${APP_PORT}:8080"
+    volumes:
+      - ${APP_DATA_DIR}/data/configs:/configs
+      - ${APP_DATA_DIR}/data/logs:/logs
+      - ${APP_DATA_DIR}/data/customFiles:/customFiles
+      - ${APP_DATA_DIR}/data/pipeline:/pipeline
+      - ${APP_DATA_DIR}/data/storage:/storage
+      - ${APP_DATA_DIR}/data/tessdata:/usr/share/tessdata
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - SECURITY_ENABLELOGIN=${SECURITY_ENABLELOGIN:-false}
+      - SYSTEM_DEFAULTLOCALE
+      - SYSTEM_ROOTURIPATH
+      - JAVA_CUSTOM_OPTS
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os, sys, urllib.request; p = os.environ.get('SYSTEM_ROOTURIPATH', '').rstrip('/'); sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:8080{p}/api/v1/info/status', timeout=8).status == 200 else 1)"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 120s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 8080
+
+networks:
+  tipi_main_network:
+    external: true

@@ -116,3 +116,16 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+
+  - package-ecosystem: "docker"
+    directory: "/packages/stirling-pdf"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    commit-message:
+      prefix: "chore(stirling-pdf)"
+    labels:
+      - "dependencies"
+      - "docker"
