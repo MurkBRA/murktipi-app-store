@@ -51,7 +51,7 @@ RUN set -eux; \
 # Stage 2: Build full JAR + embedded React frontend natively on $BUILDPLATFORM
 # Avoids QEMU emulation for Node/Vite/Gradle during multi-arch builds.
 # =============================================================================
-FROM --platform=$BUILDPLATFORM gradle:9.9.2-jdk25@sha256:a16370cdf4fab2bdec80810ba7f7d577fc2ce86eb1332b067031fcc19d947ed5 AS app-build
+FROM --platform=$BUILDPLATFORM gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4 AS app-build
 
 ARG TARGETARCH
 ARG TASK_VERSION=3.54.0
@@ -116,7 +116,7 @@ RUN --mount=type=cache,id=stirling-pdf-npm-cache,target=/root/.npm,sharing=locke
 # Stage 3: Extract exploded Spring Boot 4 layout, slim ONNX Runtime for
 # TARGETARCH, and strip duplicate .gz/.br precompressed static files (~64.6 MiB).
 # =============================================================================
-FROM --platform=$BUILDPLATFORM gradle:9.9.2-jdk25@sha256:a16370cdf4fab2bdec80810ba7f7d577fc2ce86eb1332b067031fcc19d947ed5 AS jar-extract
+FROM --platform=$BUILDPLATFORM gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4 AS jar-extract
 
 ARG TARGETARCH
 
