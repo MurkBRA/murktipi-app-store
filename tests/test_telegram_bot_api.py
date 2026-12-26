@@ -7,6 +7,8 @@ def test_telegram_bot_api_config_fields_and_defaults(get_app_config):
     assert config["name"] == "Telegram Bot API"
     assert config["port"] == 2627
     assert config["dynamic_config"] is True
+    assert config["version"] != "latest"
+    assert config["tipi_version"] >= 3
     assert "development" in config["categories"]
 
     form_fields = config.get("form_fields", [])
@@ -52,14 +54,17 @@ def test_telegram_bot_api_config_fields_and_defaults(get_app_config):
     assert fields_by_var["CONTAINER_NAME"]["default"] == "telegram-bot-api"
 
 
-def test_telegram_bot_api_compose_structure(get_app_compose):
+def test_telegram_bot_api_compose_structure(get_app_config, get_app_compose):
+    config = get_app_config("telegram-bot-api")
+    version = config["version"]
     compose = get_app_compose("telegram-bot-api")
     services = compose["services"]
 
     assert "telegram-bot-api" in services
     svc = services["telegram-bot-api"]
 
-    assert svc.get("image") == "aiogram/telegram-bot-api:latest"
+    assert svc.get("image") == f"aiogram/telegram-bot-api:{version}"
+    assert not svc.get("image", "").endswith(":latest")
     assert svc.get("container_name") == "${CONTAINER_NAME:-telegram-bot-api}"
     assert svc.get("restart") == "unless-stopped"
 

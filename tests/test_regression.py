@@ -362,8 +362,14 @@ def test_reg_018_telegram_bot_api_env_vars_and_defaults(get_app_config, get_app_
     assert field_map["CONTAINER_NAME"].get("required") is False
     assert field_map["CONTAINER_NAME"].get("default") == "telegram-bot-api"
 
+    version = config.get("version")
+    assert version and version != "latest", "[REG-018] Regression: Telegram Bot API version must be pinned (not 'latest')"
+    assert config.get("tipi_version", 0) >= 3, "[REG-018] Regression: Telegram Bot API tipi_version must be >= 3"
+
     compose = get_app_compose("telegram-bot-api")
-    env = compose["services"]["telegram-bot-api"].get("environment", {})
+    svc = compose["services"]["telegram-bot-api"]
+    assert svc.get("image") == f"aiogram/telegram-bot-api:{version}"
+    env = svc.get("environment", {})
     assert "TZ" in env
     assert "${TELEGRAM_LOCAL:-1}" == str(env.get("TELEGRAM_LOCAL"))
     assert "${TELEGRAM_HTTP_PORT:-2627}" == str(env.get("TELEGRAM_HTTP_PORT"))
