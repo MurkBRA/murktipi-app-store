@@ -6,7 +6,8 @@ def test_spiral_pool_config_structure(get_app_config):
     config = get_app_config("spiral-pool")
     assert config["name"] == "Spiral Mining Pool"
     assert config["port"] == 1618
-    assert config["tipi_version"] >= 2
+    assert config["tipi_version"] >= 4
+    assert config["version"] != "latest"
     assert "utilities" in config["categories"]
     assert "crypto" not in config["categories"], "Unrecognized category 'crypto' breaks Runtipi catalog listing"
 
@@ -43,7 +44,9 @@ def test_spiral_pool_config_structure(get_app_config):
     assert fields_by_var["STRATUM_CONTAINER_NAME"]["default"] == "spiral-pool-stratum"
     assert fields_by_var["POSTGRES_CONTAINER_NAME"]["default"] == "spiral-pool-postgres"
 
-def test_spiral_pool_compose_services(get_app_compose):
+def test_spiral_pool_compose_services(get_app_config, get_app_compose):
+    config = get_app_config("spiral-pool")
+    version = config["version"]
     compose = get_app_compose("spiral-pool")
     services = compose["services"]
 
@@ -53,14 +56,15 @@ def test_spiral_pool_compose_services(get_app_compose):
 
     # Postgres checks
     pg = services["postgres"]
-    assert pg["image"] == "postgres:16-alpine"
+    assert pg["image"] == "postgres:16.16-alpine"
     assert pg.get("container_name") == "${POSTGRES_CONTAINER_NAME:-spiral-pool-postgres}"
     assert "healthcheck" in pg
     assert pg["environment"]["POSTGRES_USER"] == "spiralstratum"
 
     # Stratum checks
     stratum = services["stratum"]
-    assert stratum["image"] == "spiralpool/stratum:latest"
+    assert stratum["image"] == f"ghcr.io/murkbra/spiral-pool-stratum:{version}"
+    assert not stratum["image"].endswith(":latest")
     assert stratum.get("container_name") == "${STRATUM_CONTAINER_NAME:-spiral-pool-stratum}"
     assert "postgres" in stratum["depends_on"]
     assert stratum["depends_on"]["postgres"]["condition"] == "service_healthy"
@@ -69,7 +73,8 @@ def test_spiral_pool_compose_services(get_app_compose):
 
     # Dashboard checks
     dash = services["dashboard"]
-    assert dash["image"] == "spiralpool/dashboard:latest"
+    assert dash["image"] == f"ghcr.io/murkbra/spiral-pool-dashboard:{version}"
+    assert not dash["image"].endswith(":latest")
     assert dash.get("container_name") == "${DASHBOARD_CONTAINER_NAME:-spiral-pool-dashboard}"
     assert dash["environment"]["POOL_API_URL"] == "http://${STRATUM_CONTAINER_NAME:-spiral-pool-stratum}:4000"
     assert dash["environment"]["PROMETHEUS_URL"] == "http://${STRATUM_CONTAINER_NAME:-spiral-pool-stratum}:9100"
@@ -86,4 +91,22 @@ def test_spiral_pool_logo_is_jpg(apps_dir):
         assert img.format == "JPEG"
         w, h = img.size
         assert w == h
+
+
+def test_spiral_pool_dockerfiles_and_workflow(repo_root, get_app_config):
+    version = get_app_config("spiral-pool")["version"]
+    stratum_df = (repo_root / "packages" / "spiral-pool" / "stratum" / "Dockerfile").read_text(encoding="utf-8")
+    dash_df = (repo_root / "packages" / "spiral-pool" / "dashboard" / "Dockerfile").read_text(encoding="utf-8")
+    wrapper = (repo_root / "packages" / "spiral-pool" / "stratum" / "stratum-wrapper.sh").read_text(encoding="utf-8")
+    workflow = (repo_root / ".github" / "workflows" / "docker-spiral-pool.yml").read_text(encoding="utf-8")
+
+    assert f"ARG SPIRAL_POOL_VERSION={version}" in stratum_df
+    assert f"ARG SPIRAL_POOL_VERSION={version}" in dash_df
+    assert "INSTALL_DIR=/spiralpool" in stratum_df
+    assert "${INSTALL_DIR}/defaults/config.docker.template" in stratum_df
+    assert "/spiralpool/defaults/config.docker.template" in wrapper
+    assert "murkbra/spiral-pool-stratum" in workflow
+    assert "murkbra/spiral-pool-dashboard" in workflow
+    assert "linux/amd64" in workflow
+    assert "linux/arm64" in workflow
 

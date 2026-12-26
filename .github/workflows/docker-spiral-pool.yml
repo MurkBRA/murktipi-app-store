@@ -1,0 +1,355 @@
+name: Build & Publish Spiral Pool
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'packages/spiral-pool/**'
+      - 'apps/spiral-pool/config.json'
+      - 'apps/spiral-pool/docker-compose.yml'
+      - '.github/workflows/docker-spiral-pool.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'packages/spiral-pool/**'
+      - 'apps/spiral-pool/config.json'
+      - 'apps/spiral-pool/docker-compose.yml'
+      - '.github/workflows/docker-spiral-pool.yml'
+  schedule:
+    # Weekly rebuild to pick up Debian Trixie, Go, and Python security patches
+    - cron: '0 7 * * 0'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  UPSTREAM_REPO: SpiralPool/Spiral-Pool
+  UPSTREAM_REF: 48f96c89c8727e112942261d11861b034af90c49
+
+jobs:
+  build-and-verify:
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+          - name: stratum
+            image: murkbra/spiral-pool-stratum
+            context: packages/spiral-pool/stratum
+          - name: dashboard
+            image: murkbra/spiral-pool-dashboard
+            context: packages/spiral-pool/dashboard
+        platform_cfg:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Check out store repository
+        uses: actions/checkout@v4
+
+      - name: Resolve & verify app version
+        id: appver
+        run: |
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('apps/spiral-pool/config.json'))['version'])")
+          DF_VERSION=$(python3 -c "import re; print(re.search(r'ARG SPIRAL_POOL_VERSION=([0-9.]+)', open('${{ matrix.component.context }}/Dockerfile').read()).group(1))")
+          if [ "$APP_VERSION" != "$DF_VERSION" ]; then
+            echo "Version mismatch: config.json=$APP_VERSION Dockerfile=$DF_VERSION" >&2
+            exit 1
+          fi
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building ${{ matrix.component.name }} (${{ matrix.platform_cfg.platform }}) for ghcr.io/${{ matrix.component.image }}:$APP_VERSION"
+
+      - name: Check out upstream Spiral Pool source (v3.1.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: upstream-src
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build native ${{ matrix.component.name }} (${{ matrix.platform_cfg.platform }}) for verification
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.component.context }}
+          file: ${{ matrix.component.context }}/Dockerfile
+          build-contexts: |
+            upstream=upstream-src
+          platforms: ${{ matrix.platform_cfg.platform }}
+          load: true
+          push: false
+          tags: spiral-pool-${{ matrix.component.name }}:ci-test
+          build-args: |
+            SPIRAL_POOL_VERSION=${{ steps.appver.outputs.version }}
+            SPIRAL_POOL_COMMIT=${{ env.UPSTREAM_REF }}
+          cache-from: type=gha,scope=spiral-pool-${{ matrix.component.name }}-${{ matrix.platform_cfg.arch }}
+          cache-to: type=gha,mode=max,scope=spiral-pool-${{ matrix.component.name }}-${{ matrix.platform_cfg.arch }}
+
+      - name: Smoke test stratum
+        if: matrix.component.name == 'stratum'
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect spiral-pool-stratum:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "### Spiral Pool Stratum (${{ matrix.platform_cfg.platform }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Docker reported size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "=== Verify binaries, template, and CLI tools ==="
+          docker run --rm --entrypoint bash spiral-pool-stratum:ci-test -c '
+            set -euo pipefail
+            test -x /spiralpool/bin/spiralstratum
+            test -x /spiralpool/bin/spiralctl
+            test -f /spiralpool/defaults/config.docker.template
+            test -x /usr/local/bin/stratum-wrapper.sh
+            test -x /usr/local/bin/stratum-entrypoint.sh
+            envsubst --version | head -n 1
+            pg_isready --version
+            openssl version
+            supervisord --version
+            echo "inet 10.0.0.2/24" | grep -oP "inet \K[0-9.]+" | grep -qx "10.0.0.2"
+            /spiralpool/bin/spiralctl -h >/dev/null 2>&1 || true
+          '
+
+          echo "=== Verify wrapper seeds empty /spiralpool/config bind mount & entrypoint generates config + TLS ==="
+          TMP_BASE=$(mktemp -d)
+          mkdir -p "$TMP_BASE"/{config,logs,data}
+          chmod 0777 "$TMP_BASE"/{config,logs,data}
+          cleanup() {
+            docker rm -f spiral-pg-smoke spiral-stratum-smoke >/dev/null 2>&1 || true
+            docker network rm spiral-smoke-net >/dev/null 2>&1 || true
+            sudo rm -rf "$TMP_BASE"
+          }
+          trap cleanup EXIT
+
+          docker network create spiral-smoke-net >/dev/null
+          docker run -d \
+            --name spiral-pg-smoke \
+            --network spiral-smoke-net \
+            -e POSTGRES_USER=spiralstratum \
+            -e POSTGRES_PASSWORD=smokepassword123 \
+            -e POSTGRES_DB=spiralstratum \
+            postgres:16.16-alpine
+
+          for _ in $(seq 1 30); do
+            if docker exec spiral-pg-smoke pg_isready -U spiralstratum -d spiralstratum >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          docker run -d \
+            --name spiral-stratum-smoke \
+            --user 0:0 \
+            --network spiral-smoke-net \
+            -e POOL_MODE=single \
+            -e POOL_COIN=bitcoin \
+            -e POOL_ID=btc_sha256_1 \
+            -e POOL_ADDRESS=bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh \
+            -e DAEMON_HOST=127.0.0.1 \
+            -e DAEMON_RPC_PORT=8332 \
+            -e DAEMON_ZMQ_PORT=28332 \
+            -e DB_HOST=spiral-pg-smoke \
+            -e DB_PORT=5432 \
+            -e DB_USER=spiralstratum \
+            -e DB_PASSWORD=smokepassword123 \
+            -e DB_NAME=spiralstratum \
+            -v "${TMP_BASE}/config:/spiralpool/config" \
+            -v "${TMP_BASE}/logs:/spiralpool/logs" \
+            -v "${TMP_BASE}/data:/spiralpool/data" \
+            spiral-pool-stratum:ci-test
+
+          READY=0
+          for _ in $(seq 1 40); do
+            if sudo test -s "${TMP_BASE}/config/config.yaml" \
+               && sudo grep -q "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" "${TMP_BASE}/config/config.yaml" \
+               && docker logs spiral-stratum-smoke 2>&1 | grep -q "PostgreSQL is ready"; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          LOGS=$(docker logs spiral-stratum-smoke 2>&1 || true)
+          echo "$LOGS"
+          test "$READY" = "1"
+          sudo test -f "${TMP_BASE}/config/config.docker.template"
+          grep -q "PostgreSQL is ready" <<< "$LOGS"
+          grep -q "Starting supervisord" <<< "$LOGS"
+
+      - name: Smoke test dashboard
+        if: matrix.component.name == 'dashboard'
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker image inspect spiral-pool-dashboard:ci-test --format '{{.Size}}')
+          IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
+          echo "### Spiral Pool Dashboard (${{ matrix.platform_cfg.platform }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Docker reported size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "=== Verify Python dependencies ==="
+          docker run --rm spiral-pool-dashboard:ci-test python -c \
+            "import flask, flask_socketio, flask_login, requests, werkzeug, gunicorn, yaml, bcrypt, psycopg2, pytz; print('deps ok')"
+
+          echo "=== Boot dashboard and probe /api/health/live ==="
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              docker logs spiral-dashboard-smoke 2>&1 || true
+            fi
+            docker rm -f spiral-dashboard-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name spiral-dashboard-smoke \
+            -e DASHBOARD_AUTH_ENABLED=true \
+            -e DASHBOARD_ADMIN_PASSWORD=smokepassword \
+            -e POOL_API_URL=http://127.0.0.1:4000 \
+            -e PROMETHEUS_URL=http://127.0.0.1:9100 \
+            -p 127.0.0.1:11618:1618 \
+            spiral-pool-dashboard:ci-test
+
+          READY=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:11618/api/health/live >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$READY" = "1"
+          curl -fsS http://127.0.0.1:11618/api/health/live
+          docker stop spiral-dashboard-smoke
+
+      - name: Scan image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'spiral-pool-${{ matrix.component.name }}:ci-test'
+          format: 'table'
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (labels)
+        if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ matrix.component.image }}
+
+      - name: Push native ${{ matrix.component.name }} (${{ matrix.platform_cfg.platform }}) by digest
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.component.context }}
+          file: ${{ matrix.component.context }}/Dockerfile
+          build-contexts: |
+            upstream=upstream-src
+          platforms: ${{ matrix.platform_cfg.platform }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            SPIRAL_POOL_VERSION=${{ steps.appver.outputs.version }}
+            SPIRAL_POOL_COMMIT=${{ env.UPSTREAM_REF }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.component.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=spiral-pool-${{ matrix.component.name }}-${{ matrix.platform_cfg.arch }}
+
+      - name: Export image digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p "/tmp/digests-${{ matrix.component.name }}"
+          digest="${{ steps.push.outputs.digest }}"
+          touch "/tmp/digests-${{ matrix.component.name }}/${digest#sha256:}"
+
+      - name: Upload digest artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.component.name }}-${{ matrix.platform_cfg.arch }}
+          path: /tmp/digests-${{ matrix.component.name }}/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    if: github.event_name != 'pull_request'
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+          - name: stratum
+            image: murkbra/spiral-pool-stratum
+          - name: dashboard
+            image: murkbra/spiral-pool-dashboard
+
+    steps:
+      - name: Check out store repository
+        uses: actions/checkout@v4
+
+      - name: Resolve app version
+        id: appver
+        run: |
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('apps/spiral-pool/config.json'))['version'])")
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-${{ matrix.component.name }}-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ matrix.component.image }}
+          tags: |
+            type=raw,value=${{ steps.appver.outputs.version }}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - name: Create and push multi-arch manifest list
+        working-directory: /tmp/digests
+        env:
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          SOURCES=()
+          for f in *; do
+            SOURCES+=("${{ env.REGISTRY }}/${{ matrix.component.image }}@sha256:${f}")
+          done
+          test "${#SOURCES[@]}" -eq 2
+          mapfile -t TAG_ARGS < <(jq -cr '.tags[] | ("-t", .)' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
+          docker buildx imagetools inspect "${{ env.REGISTRY }}/${{ matrix.component.image }}:${{ steps.appver.outputs.version }}"
