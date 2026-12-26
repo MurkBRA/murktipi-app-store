@@ -103,7 +103,10 @@ def test_stirling_pdf_compose_dockerfile_and_workflow(repo_root, get_app_config,
     wf_text = (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").read_text(encoding="utf-8")
     assert "ghcr.io" in wf_text
     assert "murkbra/stirling-pdf" in wf_text
-    assert "linux/amd64,linux/arm64" in wf_text
+    assert "ubuntu-latest" in wf_text
+    assert "ubuntu-24.04-arm" in wf_text
+    assert "setup-qemu-action" not in wf_text
+    assert "imagetools create" in wf_text
     assert "aquasecurity/trivy-action@" in wf_text
     assert "sbom: true" in wf_text
     assert "provenance: mode=max" in wf_text
