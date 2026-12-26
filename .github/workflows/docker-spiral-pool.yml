@@ -154,6 +154,8 @@ jobs:
             -e POOL_ADDRESS=bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh \
             -e DAEMON_HOST=127.0.0.1 \
             -e DAEMON_RPC_PORT=8332 \
+            -e DAEMON_RPC_USER=spiralbtc \
+            -e DAEMON_RPC_PASSWORD=smokerpcpass \
             -e DAEMON_ZMQ_PORT=28332 \
             -e DB_HOST=spiral-pg-smoke \
             -e DB_PORT=5432 \
@@ -195,21 +197,39 @@ jobs:
           docker run --rm spiral-pool-dashboard:ci-test python -c \
             "import flask, flask_socketio, flask_login, requests, werkzeug, gunicorn, yaml, bcrypt, psycopg2, pytz; print('deps ok')"
 
-          echo "=== Boot dashboard and probe /api/health/live ==="
+          echo "=== Boot dashboard against mock Pool API and probe /api/health/live ==="
           cleanup() {
             rc=$?
             if [ "$rc" -ne 0 ]; then
               docker logs spiral-dashboard-smoke 2>&1 || true
             fi
-            docker rm -f spiral-dashboard-smoke >/dev/null 2>&1 || true
+            docker rm -f spiral-dashboard-smoke spiral-mock-api >/dev/null 2>&1 || true
+            docker network rm spiral-dash-net >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
+          docker network create spiral-dash-net >/dev/null
+          docker run -d \
+            --name spiral-mock-api \
+            --network spiral-dash-net \
+            --entrypoint python \
+            spiral-pool-dashboard:ci-test \
+            -c 'from http.server import BaseHTTPRequestHandler, HTTPServer
+          class H(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.end_headers()
+                  self.wfile.write(b"{\"pools\":[]}")
+              def log_message(self, *args): pass
+          HTTPServer(("0.0.0.0", 4000), H).serve_forever()'
+
           docker run -d \
             --name spiral-dashboard-smoke \
+            --network spiral-dash-net \
             -e DASHBOARD_AUTH_ENABLED=true \
             -e DASHBOARD_ADMIN_PASSWORD=smokepassword \
-            -e POOL_API_URL=http://127.0.0.1:4000 \
+            -e POOL_API_URL=http://spiral-mock-api:4000 \
             -e PROMETHEUS_URL=http://127.0.0.1:9100 \
             -p 127.0.0.1:11618:1618 \
             spiral-pool-dashboard:ci-test
