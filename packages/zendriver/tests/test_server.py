@@ -153,3 +153,64 @@ def test_server_stop_kills_browser_when_stop_hangs(monkeypatch):
     assert untracked == [4321, 5432]
     assert instance.browser is None
     assert instance.xvfb_proc is None
+
+
+def test_zombie_reaper_sigchld_handler_is_lock_free(monkeypatch, tmp_path):
+    srv = _load_server_module()
+    reaper = srv.ZombieReaper(
+        proc_root=tmp_path,
+        my_pid=1,
+        waitpid_fn=lambda pid, flags: (pid, 0),
+    )
+
+    def fail_set():
+        raise AssertionError("SIGCHLD handler must not call Event.set()")
+
+    monkeypatch.setattr(reaper._wake, "set", fail_set)
+
+    writes = []
+    monkeypatch.setattr(srv.os, "write", lambda fd, data: writes.append((fd, data)) or len(data))
+
+    # No pipe configured: should be a safe no-op.
+    reaper._on_sigchld(17, None)
+    assert writes == []
+
+    # Pipe configured: should write a single byte without touching Event locks.
+    reaper._wake_w = 99
+    reaper._on_sigchld(17, None)
+    assert writes == [(99, b"\x01")]
+
+    # OSError (e.g. EAGAIN/EBADF) must be swallowed safely inside signal context.
+    def raise_oserror(_fd, _data):
+        raise OSError("pipe full")
+
+    monkeypatch.setattr(srv.os, "write", raise_oserror)
+    reaper._on_sigchld(17, None)
+
+
+def test_zombie_reaper_start_stop_restores_sigchld_and_closes_pipe(tmp_path):
+    import os
+    import signal
+
+    if os.name != "posix" or not hasattr(signal, "SIGCHLD"):
+        return
+
+    srv = _load_server_module()
+    prev = signal.getsignal(signal.SIGCHLD)
+    reaper = srv.ZombieReaper(
+        poll_interval=0.2,
+        proc_root=tmp_path,
+        my_pid=1,
+        waitpid_fn=lambda pid, flags: (pid, 0),
+    )
+    reaper.start()
+    try:
+        assert reaper._wake_r is not None and reaper._wake_w is not None
+        assert signal.getsignal(signal.SIGCHLD) == reaper._on_sigchld
+        reaper._on_sigchld(signal.SIGCHLD, None)
+    finally:
+        reaper.stop()
+
+    assert signal.getsignal(signal.SIGCHLD) == prev
+    assert reaper._wake_r is None and reaper._wake_w is None
+

@@ -7,6 +7,7 @@ import contextlib
 import hmac
 import logging
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -58,6 +59,10 @@ class ZombieReaper:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._wake_r: Optional[int] = None
+        self._wake_w: Optional[int] = None
+        self._prev_sigchld: Any = None
+        self._sigchld_installed = False
 
     def track(self, pid: Optional[int]) -> None:
         if pid is None or pid <= 0:
@@ -81,7 +86,7 @@ class ZombieReaper:
         finally:
             with self._lock:
                 self._spawn_depth = max(0, self._spawn_depth - 1)
-            self._wake.set()
+            self._notify()
 
     def _find_untracked_zombies(self) -> set[int]:
         if not self._proc_root.is_dir():
@@ -148,12 +153,46 @@ class ZombieReaper:
                 pass
         return reaped
 
+    def _notify(self) -> None:
+        fd = self._wake_w
+        if fd is not None:
+            try:
+                os.write(fd, b"\x01")
+            except OSError:
+                pass
+        self._wake.set()
+
+    def _on_sigchld(self, _signum: int, _frame: Any) -> None:
+        # Async-signal-safe wakeup: never acquire threading locks (Event.set) inside a signal handler.
+        fd = self._wake_w
+        if fd is None:
+            return
+        try:
+            os.write(fd, b"\x01")
+        except OSError:
+            pass
+
+    def _wait_for_wake(self, timeout: float) -> None:
+        wake_r = self._wake_r
+        if wake_r is not None:
+            try:
+                select.select([wake_r], [], [], timeout)
+                while True:
+                    if not os.read(wake_r, 1024):
+                        break
+            except (BlockingIOError, InterruptedError):
+                pass
+            except OSError:
+                self._wake.wait(timeout=min(timeout, 0.5))
+        else:
+            self._wake.wait(timeout=timeout)
+        self._wake.clear()
+
     def _run(self) -> None:
         while not self._stop.is_set():
             with self._lock:
                 timeout = 0.5 if self._first_seen else max(self._poll_interval, 5.0)
-            self._wake.wait(timeout=timeout)
-            self._wake.clear()
+            self._wait_for_wake(timeout)
             if self._stop.is_set():
                 break
             self.reap_once()
@@ -162,17 +201,53 @@ class ZombieReaper:
         if self._thread is not None or self._waitpid is None or not self._proc_root.is_dir():
             return
         if hasattr(signal, "SIGCHLD"):
-            signal.signal(signal.SIGCHLD, lambda _s, _f: self._wake.set())
+            if os.name == "posix":
+                r_fd: Optional[int] = None
+                w_fd: Optional[int] = None
+                try:
+                    r_fd, w_fd = os.pipe()
+                    os.set_blocking(r_fd, False)
+                    os.set_blocking(w_fd, False)
+                    self._wake_r, self._wake_w = r_fd, w_fd
+                except OSError:
+                    for fd in (r_fd, w_fd):
+                        if fd is not None:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                    self._wake_r = None
+                    self._wake_w = None
+            self._prev_sigchld = signal.getsignal(signal.SIGCHLD)
+            signal.signal(signal.SIGCHLD, self._on_sigchld)
+            self._sigchld_installed = True
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="zombie-reaper", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        self._wake.set()
-        if self._thread is not None:
-            self._thread.join(timeout=1.0)
-            self._thread = None
+        if self._sigchld_installed and hasattr(signal, "SIGCHLD"):
+            try:
+                signal.signal(signal.SIGCHLD, self._prev_sigchld)
+            except (OSError, ValueError):
+                pass
+            self._sigchld_installed = False
+            self._prev_sigchld = None
+        self._notify()
+        thread = self._thread
+        self._thread = None
+        if thread is not None:
+            thread.join(timeout=1.0)
+        if thread is None or not thread.is_alive():
+            for fd in (self._wake_r, self._wake_w):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            self._wake_r = None
+            self._wake_w = None
 
 
 _REAPER = ZombieReaper()
