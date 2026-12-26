@@ -1,0 +1,98 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "stirling-pdf",
+  "name": "Stirling-PDF",
+  "port": 8082,
+  "available": true,
+  "categories": ["utilities", "books", "automation"],
+  "description": "Full-featured self-hosted PDF editing, conversion, OCR, and automation platform built from Stirling-Tools/Stirling-PDF v3.6.3 on a clean, deduplicated Debian Trixie image with a custom jlink JRE 25. Keeps every standard feature—login/security (:proprietary), Ghostscript 10.08.0, QPDF 12.4.2, Poppler, unpaper, pngquant, Tesseract OCR (eng, deu, fra, por, chi_sim, osd), OCRmyPDF, JPDFium, office-convert, veraPDF, and the ONNX Auto Form Detection engine (model downloads on demand into /configs)—while dropping duplicate precompressed assets, redundant font packages, and unused native bundles.",
+  "short_desc": "Slim full-featured self-hosted PDF toolkit with OCR and login",
+  "author": "Stirling-Tools",
+  "tipi_version": 1,
+  "version": "3.6.3",
+  "source": "https://github.com/Stirling-Tools/Stirling-PDF",
+  "website": "https://www.stirlingpdf.com",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: stirling-pdf (if left blank, falls back to stirling-pdf).",
+      "placeholder": "stirling-pdf",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "stirling-pdf",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "SECURITY_ENABLELOGIN",
+      "hint": "Enable user authentication, roles, and API keys. Default: false.",
+      "env_variable": "SECURITY_ENABLELOGIN",
+      "default": "false",
+      "required": false,
+      "options": [
+        { "label": "false (Default)", "value": "false" },
+        { "label": "true", "value": "true" }
+      ]
+    },
+    {
+      "type": "number",
+      "label": "PUID",
+      "hint": "User ID that owns files written to /configs, /logs, /customFiles, /pipeline, and /storage. Default: 1000.",
+      "placeholder": "1000",
+      "env_variable": "PUID",
+      "default": 1000,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "PGID",
+      "hint": "Group ID that owns files written to persistent volumes. Default: 1000.",
+      "placeholder": "1000",
+      "env_variable": "PGID",
+      "default": 1000,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "SYSTEM_DEFAULTLOCALE",
+      "hint": "Optional default UI locale (e.g., pt-BR, en-US). Leave blank to use the upstream default.",
+      "placeholder": "pt-BR",
+      "env_variable": "SYSTEM_DEFAULTLOCALE",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "SYSTEM_ROOTURIPATH",
+      "hint": "Optional URL subpath prefix when served behind a reverse proxy (must start with /). Leave blank to serve at root.",
+      "placeholder": "/pdf",
+      "regex": "^/[A-Za-z0-9_./~-]*$",
+      "pattern_error": "Must start with '/' and contain only URL-safe path characters.",
+      "env_variable": "SYSTEM_ROOTURIPATH",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "MEM_LIMIT",
+      "hint": "Container memory limit (used for dynamic JVM heap sizing). Default: 4g.",
+      "placeholder": "4g",
+      "regex": "^[0-9]+[mMgG]$",
+      "pattern_error": "Enter a Docker memory size such as 2g, 4g, or 3072m.",
+      "env_variable": "MEM_LIMIT",
+      "default": "4g",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "JAVA_CUSTOM_OPTS",
+      "hint": "Optional extra JVM flags appended to the default runtime options. Leave blank to use automatic sizing.",
+      "placeholder": "-Xmx2g",
+      "env_variable": "JAVA_CUSTOM_OPTS",
+      "required": false
+    }
+  ]
+}
