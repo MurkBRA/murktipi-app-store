@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "arr-mcp",
+  "name": "arr-mcp",
+  "port": 6060,
+  "available": true,
+  "categories": ["media", "ai", "automation", "utilities"],
+  "description": "Unified Model Context Protocol (MCP) server for your self-hosted media stack running the official multi-arch ghcr.io/bardesss/arr-mcp:2.11.2 image (AMD64/ARM64). Connects 24 services (Radarr, Sonarr, Whisparr, Lidarr, Prowlarr, Bazarr, Jellyfin, Emby, Plex, Seerr, SABnzbd, NZBGet, Transmission, qBittorrent, Deluge, Profilarr, Cleanuparr, Reclaimerr, Maintainerr, Dispatcharr, Shelfmark, Grimmory, SuggestArr, and Tracearr) behind a single /mcp endpoint and web config UI on port 6060 with persistent /config storage. Claim the setup page immediately after first start before exposing this app externally.",
+  "short_desc": "Unified MCP server for your *arr media stack",
+  "author": "bardesss",
+  "tipi_version": 1,
+  "version": "2.11.2",
+  "source": "https://github.com/bardesss/arr-mcp",
+  "website": "https://github.com/bardesss/arr-mcp",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "LOG_LEVEL",
+      "hint": "Pino logging verbosity for stdout and the web UI log ring buffer. Default: info.",
+      "env_variable": "LOG_LEVEL",
+      "default": "info",
+      "required": false,
+      "options": [
+        { "label": "info (Default)", "value": "info" },
+        { "label": "debug", "value": "debug" },
+        { "label": "warn", "value": "warn" },
+        { "label": "error", "value": "error" },
+        { "label": "trace", "value": "trace" },
+        { "label": "fatal", "value": "fatal" },
+        { "label": "silent", "value": "silent" }
+      ]
+    },
+    {
+      "type": "number",
+      "label": "PUID",
+      "hint": "User ID that owns files written to /config (applied via gosu on startup). Default: 1000.",
+      "placeholder": "1000",
+      "env_variable": "PUID",
+      "default": 1000,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "PGID",
+      "hint": "Group ID that owns files written to /config (applied via gosu on startup). Default: 1000.",
+      "placeholder": "1000",
+      "env_variable": "PGID",
+      "default": 1000,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: arr-mcp (if left blank, falls back to arr-mcp).",
+      "placeholder": "arr-mcp",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "arr-mcp",
+      "required": false
+    }
+  ]
+}

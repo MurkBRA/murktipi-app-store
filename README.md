@@ -175,6 +175,12 @@ Multiplexador CDP stealth oficial (**CloakBrowser** `cloakhq/cloakbrowser:0.8.1`
 - **Porta e Rede:** Expõe `${APP_PORT}:9222` (porta padrão do host `9227`) na rede `tipi_main_network`, com comunicação interna em `http://cloakbrowser:9222` sem depender da porta publicada no host.
 - **Configuração Direta:** `CLOAKBROWSER_LICENSE_KEY` obrigatória e mascarada, seleção de canal (`CLOAKBROWSER_RELEASE_CHANNEL`: `stable` ou `preview`), `CLOAKSERVE_IDLE_TIMEOUT` opcional (padrão `300` segundos), `SHM_SIZE` opcional (padrão `2g`), limites `mem_limit`/`memswap_limit` de `2g`, `CONTAINER_NAME` configurável e healthcheck em `GET /` (evitando acordar o Chromium ocioso).
 
+### 24. [arr-mcp](apps/arr-mcp)
+Servidor **Model Context Protocol (MCP)** unificado para a stack de mídia self-hosted (**arr-mcp** `ghcr.io/bardesss/arr-mcp:2.11.2`, imagem oficial multi-arch `amd64`/`arm64`), reunindo 24 serviços (Radarr, Sonarr, Whisparr, Lidarr, Prowlarr, Bazarr, Jellyfin, Emby, Plex, Seerr, SABnzbd, NZBGet, Transmission, qBittorrent, Deluge, Profilarr, Cleanuparr, Reclaimerr, Maintainerr, Dispatcharr, Shelfmark, Grimmory, SuggestArr e Tracearr) em um único endpoint `/mcp` e painel web na porta `6060`.
+
+- **Configuração Web & Segurança:** Permite adicionar serviços, diagnosticar conexões, consultar logs/auditoria e emitir tokens MCP pela interface em `http://<host>:6060` (reivindique a página de setup antes de expor externamente), mantendo escritas desativadas até habilitação explícita por serviço.
+- **Runtime Oficial & Persistência:** Persiste `config.yaml`, auditoria, sessões e histórico em `${APP_DATA_DIR}/data:/config`, executa com `no-new-privileges:true`, drop de privilégios via `gosu` (`PUID`/`PGID` padrão `1000`), `LOG_LEVEL` configurável e healthcheck nativo em `http://127.0.0.1:6060/healthz`.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -225,7 +231,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_openziti.py`: Testes específicos do OpenZiti (stack oficial `openziti/ziti-controller:2.0.9` + `openziti/ziti-router:2.0.9` com ZAC embutido em `/zac/`, porta `1280` com `exposable: false` e `ZITI_ROUTER_PORT` `3022`, regex FQDN/IPv4, SANs dinâmicos + `ZITI_ROUTER_IP_OVERRIDE`, detecção `.cert` + match exato no `router-init`, escape `$$` nos entrypoints, senha `random` `ZITI_PWD` e `logo.jpg`).
 - `tests/test_firezone.py`: Testes específicos do Firezone (imagem oficial `ghcr.io/firezone/gateway:1.6.7`, porta UDP `52625 -> 52625/udp` com `exposable: false`, `NET_ADMIN`, `/dev/net/tun`, `no-new-privileges:true`, 5 `sysctls` IPv4/IPv6, persistência `/var/lib/firezone`, `HEALTH_CHECK_ADDR=127.0.0.1:8080`, healthcheck `tun-firezone` + `/healthz`, guardas `${VAR:-default}` para `clap` v4 e `logo.jpg`).
 - `tests/test_cloakbrowser.py`: Testes específicos do CloakBrowser (imagem oficial `cloakhq/cloakbrowser:0.8.1`, mapeamento `9227 -> 9222`, `CLOAKBROWSER_LICENSE_KEY` obrigatória e mascarada, `CLOAKBROWSER_RELEASE_CHANNEL`, `CLOAKSERVE_IDLE_TIMEOUT`, volumes de perfis e cache, healthcheck em `GET /` e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-063`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_arr_mcp.py`: Testes específicos do arr-mcp (imagem oficial `ghcr.io/bardesss/arr-mcp:2.11.2`, porta `6060 -> 6060` com `exposable: true`, persistência `/config`, `no-new-privileges:true`, guardas `${VAR:-default}` para `PUID`/`PGID`/`LOG_LEVEL`, healthcheck `127.0.0.1:6060/healthz` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-067`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

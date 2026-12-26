@@ -68,6 +68,7 @@ Tracker:
 - REG-064: All multi-process custom images must reap zombie orphans without race conditions (Go SIGCHLD+Wait4, Python /proc ZombieReaper, or init:true for exec'd Node PID 1) and assert ZOMBIE_COUNT=0 in CI smoke tests
 - REG-065: All Selkies-bundled custom packages must pin Selkies >= 2.3.1, install VA-API/Vulkan/NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, handle /dev/dri supplementary groups, and use package-specific supervisor identifiers
 - REG-066: CI workflows must avoid SIGPIPE from `| grep -q/-iq/-qw` under `set -euo pipefail`, test every Go package in `ci.yml`, set `STOPSIGNAL SIGTERM` on every custom Dockerfile, enforce `MEM_LIMIT`/`SHM_SIZE` on browser composes, harden Zendriver token comparison/CI/Dependabot
+- REG-067: arr-mcp must use official pinned multi-arch ghcr.io/bardesss/arr-mcp:2.11.2 (no 'v' prefix, no custom package/workflow), expose port 6060 -> 6060 with exposable=true, persist /config, apply no-new-privileges:true, guard PUID/PGID/LOG_LEVEL with ${VAR:-default}, and probe 127.0.0.1:6060/healthz
 """
 
 import re
@@ -2234,6 +2235,58 @@ def test_reg_066_ci_no_sigpipe_grep_and_browser_memory_limits(repo_root, get_app
     dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
     assert "/packages/zendriver" in docker_dirs
+
+
+def test_reg_067_arr_mcp_official_image_env_guards_and_healthcheck(repo_root, get_app_config, get_app_compose):
+    """[REG-067] arr-mcp must run official pinned multi-arch ghcr.io/bardesss/arr-mcp:2.11.2
+    (no 'v' prefix, since GHCR publishes bare X.Y.Z tags), map ${APP_PORT}:6060 with
+    exposable=true, persist ${APP_DATA_DIR}/data:/config, set no-new-privileges:true (compatible
+    with gosu privilege drop), guard PUID/PGID/LOG_LEVEL with ${VAR:-default}, and probe
+    http://127.0.0.1:6060/healthz."""
+    cfg = get_app_config("arr-mcp")
+    compose = get_app_compose("arr-mcp")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-067] Expected X.Y.Z tag (no 'v' prefix), got '{version}'"
+    assert cfg.get("port") == 6060
+    assert cfg.get("exposable") is True
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert set(fields.keys()) == {"LOG_LEVEL", "PUID", "PGID", "CONTAINER_NAME"}
+    assert fields["LOG_LEVEL"]["default"] == "info"
+    assert fields["PUID"]["type"] == "number" and fields["PUID"]["default"] == 1000
+    assert fields["PGID"]["type"] == "number" and fields["PGID"]["default"] == 1000
+
+    services = compose["services"]
+    assert list(services.keys()) == ["arr-mcp"]
+    svc = services["arr-mcp"]
+    assert svc["image"] == f"ghcr.io/bardesss/arr-mcp:{version}"
+    assert svc["security_opt"] == ["no-new-privileges:true"]
+    assert "privileged" not in svc and "network_mode" not in svc
+    assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:6060"]
+    assert svc["x-runtipi"] == {"is_main": True, "internal_port": 6060}
+    assert [str(v) for v in svc["volumes"]] == ["${APP_DATA_DIR}/data:/config"]
+
+    env = [str(e) for e in svc["environment"]]
+    for expected in (
+        "TZ=${TZ}",
+        "ARR_MCP_CONFIG_DIR=/config",
+        "ARR_MCP_PORT=6060",
+        "PUID=${PUID:-1000}",
+        "PGID=${PGID:-1000}",
+        "LOG_LEVEL=${LOG_LEVEL:-info}",
+    ):
+        assert expected in env, f"[REG-067] Missing or unguarded env entry: {expected}"
+
+    assert svc["healthcheck"]["test"] == [
+        "CMD-SHELL",
+        "wget -qO- http://127.0.0.1:6060/healthz >/dev/null || exit 1",
+    ]
+    assert svc["networks"] == ["tipi_main_network"]
+    assert compose["networks"] == {"tipi_main_network": {"external": True}}
+
+    assert not (repo_root / "packages" / "arr-mcp").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-arr-mcp.yml").exists()
 
 
 
