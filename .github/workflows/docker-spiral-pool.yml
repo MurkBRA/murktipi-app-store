@@ -119,8 +119,8 @@ jobs:
 
           echo "=== Verify wrapper seeds empty /spiralpool/config bind mount & entrypoint generates config + TLS ==="
           TMP_BASE=$(mktemp -d)
-          mkdir -p "$TMP_BASE"/{config,logs,data}
-          chmod 0777 "$TMP_BASE"/{config,logs,data}
+          mkdir -p "$TMP_BASE"/{config,logs,data,postgres}
+          chmod 0777 "$TMP_BASE"/{config,logs,data,postgres}
           cleanup() {
             docker rm -f spiral-pg-smoke spiral-stratum-smoke >/dev/null 2>&1 || true
             docker network rm spiral-smoke-net >/dev/null 2>&1 || true
@@ -135,7 +135,8 @@ jobs:
             -e POSTGRES_USER=spiralstratum \
             -e POSTGRES_PASSWORD=smokepassword123 \
             -e POSTGRES_DB=spiralstratum \
-            postgres:16.16-alpine
+            -v "${TMP_BASE}/postgres:/var/lib/postgresql" \
+            postgres:19.0-alpine
 
           for _ in $(seq 1 30); do
             if docker exec spiral-pg-smoke pg_isready -U spiralstratum -d spiralstratum >/dev/null 2>&1; then
@@ -197,18 +198,35 @@ jobs:
           docker run --rm spiral-pool-dashboard:ci-test python -c \
             "import flask, flask_socketio, flask_login, requests, werkzeug, gunicorn, yaml, bcrypt, psycopg2, pytz; print('deps ok')"
 
-          echo "=== Boot dashboard against mock Pool API and probe /api/health/live ==="
           cleanup() {
             rc=$?
             if [ "$rc" -ne 0 ]; then
               docker logs spiral-dashboard-smoke 2>&1 || true
             fi
-            docker rm -f spiral-dashboard-smoke spiral-mock-api >/dev/null 2>&1 || true
+            docker rm -f spiral-dashboard-smoke spiral-mock-api spiral-dash-pg-smoke >/dev/null 2>&1 || true
             docker network rm spiral-dash-net >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-
           docker network create spiral-dash-net >/dev/null
+
+          echo "=== Verify dashboard psycopg2 connects cleanly to PostgreSQL 19 ==="
+          docker run -d \
+            --name spiral-dash-pg-smoke \
+            --network spiral-dash-net \
+            -e POSTGRES_USER=spiralstratum \
+            -e POSTGRES_PASSWORD=smokepassword123 \
+            -e POSTGRES_DB=spiralstratum \
+            postgres:19.0-alpine
+          for _ in $(seq 1 30); do
+            if docker exec spiral-dash-pg-smoke pg_isready -U spiralstratum -d spiralstratum >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker run --rm --network spiral-dash-net spiral-pool-dashboard:ci-test python -c \
+            "import psycopg2; c=psycopg2.connect(host='spiral-dash-pg-smoke',port=5432,dbname='spiralstratum',user='spiralstratum',password='smokepassword123'); cur=c.cursor(); cur.execute('SELECT version()'); v=cur.fetchone()[0]; print(v); assert 'PostgreSQL 19' in v; c.close()"
+
+          echo "=== Boot dashboard against mock Pool API and probe /api/health/live ==="
           docker run -d \
             --name spiral-mock-api \
             --network spiral-dash-net \

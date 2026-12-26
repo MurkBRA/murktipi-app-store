@@ -6,7 +6,7 @@ def test_spiral_pool_config_structure(get_app_config):
     config = get_app_config("spiral-pool")
     assert config["name"] == "Spiral Mining Pool"
     assert config["port"] == 1618
-    assert config["tipi_version"] >= 4
+    assert config["tipi_version"] >= 5
     assert config["version"] != "latest"
     assert "utilities" in config["categories"]
     assert "crypto" not in config["categories"], "Unrecognized category 'crypto' breaks Runtipi catalog listing"
@@ -54,9 +54,10 @@ def test_spiral_pool_compose_services(get_app_config, get_app_compose):
     assert "stratum" in services
     assert "dashboard" in services
 
-    # Postgres checks
+    # Postgres checks (PG 18+/19 mounts /var/lib/postgresql, not legacy /var/lib/postgresql/data)
     pg = services["postgres"]
-    assert pg["image"] == "postgres:16.16-alpine"
+    assert pg["image"] == "postgres:19.0-alpine"
+    assert pg["volumes"] == ["${APP_DATA_DIR}/data/postgres:/var/lib/postgresql"]
     assert pg.get("container_name") == "${POSTGRES_CONTAINER_NAME:-spiral-pool-postgres}"
     assert "healthcheck" in pg
     assert pg["environment"]["POSTGRES_USER"] == "spiralstratum"
