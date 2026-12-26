@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # =============================================================================
-# Stage 1: Builder (Python 3.12 + pip + binutils/strip)
+# Stage 1: Builder (Python 3.15 + pip + binutils/strip)
 # =============================================================================
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -22,37 +22,47 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY requirements.txt /build/requirements.txt
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    python3.12 -m venv /opt/venv \
+    python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-compile -r /build/requirements.txt
 
-# Prune non-runtime artifacts and strip ELF debug/static symbol tables
+# Prune non-runtime artifacts, strip ELF debug/static symbol tables, and stage
+# version-agnostic Python runtime files for Stage 2.
 RUN set -eux; \
-    SITE="/opt/venv/lib/python3.12/site-packages"; \
+    PYLIB="$(python3 -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}")')"; \
+    PYVER="${PYLIB#python}"; \
+    SITE="/opt/venv/lib/${PYLIB}/site-packages"; \
+    test -d "${SITE}/zendriver"; \
     rm -rf \
         "$SITE"/pip* \
         /opt/venv/bin/pip* \
-        /usr/local/lib/python3.12/site-packages/pip* \
-        /usr/local/lib/python3.12/ensurepip \
-        /usr/local/lib/python3.12/idlelib \
-        /usr/local/lib/python3.12/pydoc_data \
-        /usr/local/lib/python3.12/tkinter \
-        /usr/local/lib/python3.12/lib2to3 \
-        /usr/local/lib/python3.12/turtledemo \
-        /usr/local/lib/python3.12/turtle.py \
-        /usr/local/lib/python3.12/config-3.12-* \
-        /usr/local/lib/python3.12/lib-dynload/_test*.so \
-        /usr/local/lib/python3.12/lib-dynload/readline.*.so \
-        /usr/local/lib/python3.12/lib-dynload/_dbm.*.so \
-        /usr/local/lib/python3.12/lib-dynload/_gdbm.*.so; \
+        "/usr/local/lib/${PYLIB}/site-packages"/pip* \
+        "/usr/local/lib/${PYLIB}/ensurepip" \
+        "/usr/local/lib/${PYLIB}/idlelib" \
+        "/usr/local/lib/${PYLIB}/pydoc_data" \
+        "/usr/local/lib/${PYLIB}/tkinter" \
+        "/usr/local/lib/${PYLIB}/lib2to3" \
+        "/usr/local/lib/${PYLIB}/turtledemo" \
+        "/usr/local/lib/${PYLIB}/turtle.py" \
+        "/usr/local/lib/${PYLIB}"/config-${PYVER}-* \
+        "/usr/local/lib/${PYLIB}"/lib-dynload/_test*.so \
+        "/usr/local/lib/${PYLIB}"/lib-dynload/readline.*.so \
+        "/usr/local/lib/${PYLIB}"/lib-dynload/_dbm.*.so \
+        "/usr/local/lib/${PYLIB}"/lib-dynload/_gdbm.*.so; \
     find "$SITE" -type d \( -name tests -o -name test -o -name __pycache__ \) -prune -exec rm -rf {} +; \
     find "$SITE" -type f \( -name '*.pyi' -o -name '*.pyc' -o -name '*.pyo' \) -delete; \
-    find /usr/local/lib/python3.12 -type d -name __pycache__ -prune -exec rm -rf {} +; \
-    find /usr/local/lib/python3.12 -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete; \
+    find "/usr/local/lib/${PYLIB}" -type d -name __pycache__ -prune -exec rm -rf {} +; \
+    find "/usr/local/lib/${PYLIB}" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete; \
     find "$SITE" -type f \( -name '*.so' -o -name '*.so.*' \) -exec sh -c 'for f in "$@"; do strip --strip-unneeded "$f" 2>/dev/null || true; done' _ {} +; \
-    chmod -R a+rX /opt/venv /usr/local/lib/python3.12
+    chmod -R a+rX /opt/venv "/usr/local/lib/${PYLIB}"; \
+    mkdir -p /opt/py-runtime/bin /opt/py-runtime/lib; \
+    cp -a "/usr/local/bin/${PYLIB}" /opt/py-runtime/bin/; \
+    cp -a "/usr/local/lib/libpython${PYVER}.so"* /opt/py-runtime/lib/; \
+    cp -a "/usr/local/lib/${PYLIB}" /opt/py-runtime/lib/; \
+    ln -sf "${PYLIB}" /opt/py-runtime/bin/python; \
+    ln -sf "${PYLIB}" /opt/py-runtime/bin/python3
 
 # =============================================================================
-# Stage 2: Minimal Debian Trixie Runtime (Chromium + Xvfb + Python 3.12)
+# Stage 2: Minimal Debian Trixie Runtime (Chromium + Xvfb + Python 3.15)
 # =============================================================================
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
@@ -74,14 +84,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         xvfb \
     && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
 
-COPY --from=builder /usr/local/bin/python3.12 /usr/local/bin/python3.12
-COPY --from=builder /usr/local/lib/libpython3.12.so* /usr/local/lib/
-COPY --from=builder /usr/local/lib/python3.12 /usr/local/lib/python3.12
+COPY --from=builder /opt/py-runtime/bin/ /usr/local/bin/
+COPY --from=builder /opt/py-runtime/lib/ /usr/local/lib/
 COPY --from=builder /opt/venv /opt/venv
 
-RUN ln -sf /usr/local/bin/python3.12 /usr/local/bin/python \
-    && ln -sf /usr/local/bin/python3.12 /usr/local/bin/python3 \
-    && ldconfig \
+RUN ldconfig \
     && groupadd -g 1000 zendriver \
     && useradd -u 1000 -g zendriver -m -s /bin/sh zendriver \
     && mkdir -p /app /config \
@@ -91,6 +98,8 @@ WORKDIR /app
 COPY --chown=zendriver:zendriver server.py /app/server.py
 
 USER zendriver
+
+RUN python -c "import ssl, sqlite3, ctypes, urllib.request, aiohttp, zendriver; print('Zendriver runtime verified OK')"
 
 EXPOSE 9222
 

@@ -47,10 +47,10 @@ jobs:
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "Publishing ghcr.io/${{ env.IMAGE_NAME }}:$APP_VERSION"
 
-      - name: Set up Python 3.12
+      - name: Set up Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.15'
 
       - name: Run Zendriver package unit tests
         run: |

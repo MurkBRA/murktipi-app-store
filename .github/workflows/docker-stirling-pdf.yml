@@ -25,11 +25,25 @@ env:
   IMAGE_NAME: murkbra/stirling-pdf
 
 jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
+  build-and-verify:
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            jpdfium_arch: linux-x64
+            other_jpdfium_arch: linux-arm64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            jpdfium_arch: linux-arm64
+            other_jpdfium_arch: linux-x64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Check out repository
@@ -45,36 +59,33 @@ jobs:
             exit 1
           fi
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Publishing ghcr.io/${{ env.IMAGE_NAME }}:$APP_VERSION"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+          echo "Building ${{ matrix.platform }} natively on ${{ matrix.runner }} for ghcr.io/${{ env.IMAGE_NAME }}:$APP_VERSION"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build local linux/amd64 image for verification & Trivy scan
+      - name: Build native ${{ matrix.platform }} image for verification & Trivy scan
         uses: docker/build-push-action@v6
         with:
           context: packages/stirling-pdf
           file: packages/stirling-pdf/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
           push: false
           tags: stirling-pdf:ci-test
           build-args: |
             STIRLING_VERSION=${{ steps.appver.outputs.version }}
-          cache-from: type=gha,scope=stirling-pdf
-          cache-to: type=gha,mode=max,scope=stirling-pdf
+          cache-from: type=gha,scope=stirling-pdf-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=stirling-pdf-${{ matrix.arch }}
 
       - name: Report image size and run runtime smoke tests
         run: |
           set -euo pipefail
           IMAGE_SIZE=$(docker image inspect stirling-pdf:ci-test --format '{{.Size}}')
           IMAGE_SIZE_MIB=$(python3 -c "print(f'{int(${IMAGE_SIZE}) / 1024 / 1024:.1f}')")
-          echo "Uncompressed image size (amd64): ${IMAGE_SIZE_MIB} MiB"
-          echo "### Stirling-PDF Complete Slim Image Verification (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Uncompressed image size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image size (${{ matrix.platform }}): ${IMAGE_SIZE_MIB} MiB"
+          echo "### Stirling-PDF Complete Slim (${{ matrix.platform }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Docker reported size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
           docker images stirling-pdf:ci-test
           docker history --no-trunc=false stirling-pdf:ci-test
 
@@ -85,10 +96,12 @@ jobs:
             ! test -e /opt/stirling/preinstalled-models/ffdetr.onnx
             test -L /usr/share/fonts/truetype/stirling
             test "$(find /app/classes/static -type f \( -name "*.gz" -o -name "*.br" \) | wc -l)" = "0"
-            test "$(find /app/lib -name "jpdfium-natives-linux-x64-*.jar" | wc -l)" = "1"
-            test "$(find /app/lib -name "jpdfium-natives-darwin-*.jar" -o -name "jpdfium-natives-windows-*.jar" -o -name "jpdfium-natives-linux-arm64-*.jar" | wc -l)" = "0"
+            test "$(find /app/lib -name "jpdfium-natives-${{ matrix.jpdfium_arch }}-*.jar" | wc -l)" = "1"
+            test "$(find /app/lib -name "jpdfium-natives-darwin-*.jar" -o -name "jpdfium-natives-windows-*.jar" -o -name "jpdfium-natives-${{ matrix.other_jpdfium_arch }}-*.jar" | wc -l)" = "0"
             test "$(find /app/lib -name "tesseract-*-linux-*.jar" -o -name "leptonica-*-linux-*.jar" | wc -l)" = "0"
             test "$(find /app/lib -name "onnxruntime-*.jar" | wc -l)" = "1"
+            test "$(find /app/lib -name "common-*-plain.jar" | wc -l)" = "1"
+            test "$(find /app/lib -name "proprietary-*-plain.jar" | wc -l)" = "1"
             java -version
             gs --version
             qpdf --version
@@ -155,7 +168,6 @@ jobs:
           echo "Font HTTP status: ${FONT_CODE}"
           test "$FONT_CODE" = "200"
 
-          # Verify runtime Python healthcheck inside container
           docker exec stirling-pdf-smoke python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8080/api/v1/info/status', timeout=8).status == 200"
 
           # Real functional test: generate a 1-page PDF with Ghostscript and run OCR (eng+por)
@@ -222,8 +234,81 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Docker metadata
+      - name: Extract Docker metadata (labels)
         if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      - name: Push native ${{ matrix.platform }} image by digest
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/stirling-pdf
+          file: packages/stirling-pdf/Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            STIRLING_VERSION=${{ steps.appver.outputs.version }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=stirling-pdf-${{ matrix.arch }}
+
+      - name: Export image digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.push.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    if: github.event_name != 'pull_request'
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve app version
+        id: appver
+        run: |
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('apps/stirling-pdf/config.json'))['version'])")
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -233,35 +318,30 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
 
-      - name: Build and push multi-arch image
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
-        with:
-          context: packages/stirling-pdf
-          file: packages/stirling-pdf/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          provenance: mode=max
-          sbom: true
-          build-args: |
-            STIRLING_VERSION=${{ steps.appver.outputs.version }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=stirling-pdf
-          cache-to: type=gha,mode=max,scope=stirling-pdf
+      - name: Create and push multi-arch manifest list
+        working-directory: /tmp/digests
+        env:
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          SOURCES=()
+          for f in *; do
+            SOURCES+=("${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:${f}")
+          done
+          test "${#SOURCES[@]}" -eq 2
+          mapfile -t TAG_ARGS < <(jq -cr '.tags[] | ("-t", .)' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
+          docker buildx imagetools inspect "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.appver.outputs.version }}"
 
       - name: Report compressed GHCR layer sizes
-        if: github.event_name != 'pull_request'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request
+          import base64, json, os, urllib.request
           ver = "${{ steps.appver.outputs.version }}"
           tok = os.environ["GHCR_TOKEN"]
-          import base64
           auth = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
-          # Exchange for GHCR pull token
           t_req = urllib.request.Request(
               "https://ghcr.io/token?service=ghcr.io&scope=repository:murkbra/stirling-pdf:pull",
               headers={"Authorization": f"Basic {auth}"},

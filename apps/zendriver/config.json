@@ -5,7 +5,7 @@
   "port": 9224,
   "available": true,
   "categories": ["development", "automation", "utilities"],
-  "description": "Optimized undetectable Chromium CDP server built on debian:trixie-slim + Python 3.12 + zendriver (cdpdriver/zendriver) with Xvfb virtual display, persistent /config/profile, optional WS_TOKEN auth, locale/proxy controls, and WebSocket/HTTP CDP proxy.",
+  "description": "Optimized undetectable Chromium CDP server built on debian:trixie-slim + Python 3.15 + zendriver (cdpdriver/zendriver) with Xvfb virtual display, persistent /config/profile, optional WS_TOKEN auth, locale/proxy controls, and WebSocket/HTTP CDP proxy.",
   "short_desc": "Optimized undetectable Chromium CDP server powered by Zendriver",
   "author": "cdpdriver",
   "tipi_version": 4,
