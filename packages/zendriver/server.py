@@ -289,6 +289,7 @@ class ZendriverServer:
             except asyncio.TimeoutError:
                 logger.warning("Timed out closing aiohttp client session")
             self.http_client = None
+            logger.info("HTTP client closed")
         if self.browser:
             proc = getattr(self.browser, "_process", None)
             proc_pid = getattr(proc, "pid", None)
@@ -307,6 +308,7 @@ class ZendriverServer:
             finally:
                 _REAPER.untrack(proc_pid)
             self.browser = None
+            logger.info("Browser stopped")
         if self.xvfb_proc:
             pid = self.xvfb_proc.pid
             try:
@@ -323,6 +325,7 @@ class ZendriverServer:
             finally:
                 _REAPER.untrack(pid)
             self.xvfb_proc = None
+            logger.info("Xvfb stopped")
 
     async def handle_health(self, _request: web.Request) -> web.Response:
         """Healthcheck endpoint verifying internal CDP responsiveness."""
@@ -435,8 +438,10 @@ async def main() -> None:
             await asyncio.wait_for(runner.cleanup(), timeout=2.0)
         except asyncio.TimeoutError:
             logger.warning("Timed out cleaning up HTTP runner")
+        logger.info("HTTP runner cleaned up")
         await server.stop()
         _REAPER.stop()
+        logger.info("Shutdown complete")
 
 
 if __name__ == "__main__":
