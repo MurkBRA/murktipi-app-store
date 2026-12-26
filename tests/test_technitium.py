@@ -3,6 +3,8 @@ from PIL import Image
 
 def test_technitium_config_has_strictly_3_variables(get_app_config):
     config = get_app_config("technitium")
+    assert config["version"] != "latest"
+    assert config["tipi_version"] >= 3
     form_fields = config.get("form_fields", [])
 
     # Must contain strictly the 3 environment variables + optional CONTAINER_NAME
@@ -21,7 +23,9 @@ def test_technitium_config_has_strictly_3_variables(get_app_config):
     assert fields_by_var["CONTAINER_NAME"]["required"] is False
     assert fields_by_var["CONTAINER_NAME"]["default"] == "technitium-dns"
 
-def test_technitium_compose_structure(get_app_compose):
+def test_technitium_compose_structure(get_app_config, get_app_compose):
+    config = get_app_config("technitium")
+    version = config["version"]
     compose = get_app_compose("technitium")
     services = compose["services"]
 
@@ -31,7 +35,8 @@ def test_technitium_compose_structure(get_app_compose):
 
     # Check container_name, image, restart
     assert service.get("container_name") == "${CONTAINER_NAME:-technitium-dns}"
-    assert service.get("image") == "technitium/dns-server:latest"
+    assert service.get("image") == f"technitium/dns-server:{version}"
+    assert not service.get("image", "").endswith(":latest")
     assert service.get("restart") == "unless-stopped"
 
     # Check standard ports

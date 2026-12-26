@@ -255,11 +255,15 @@ def test_reg_015_technitium_has_strictly_three_env_vars_and_no_selection_lists(g
     assert field_map["CONTAINER_NAME"]["required"] is False
     assert field_map["CONTAINER_NAME"]["default"] == "technitium-dns"
 
+    version = config.get("version")
+    assert version and version != "latest", "[REG-015] Regression: Technitium version must be pinned (not 'latest')"
+    assert config.get("tipi_version", 0) >= 3, "[REG-015] Regression: Technitium tipi_version must be >= 3"
+
     compose = get_app_compose("technitium")
     assert "technitium-dns" in compose["services"]
     svc = compose["services"]["technitium-dns"]
     assert svc.get("container_name") == "${CONTAINER_NAME:-technitium-dns}"
-    assert svc.get("image") == "technitium/dns-server:latest"
+    assert svc.get("image") == f"technitium/dns-server:{version}"
     assert svc.get("restart") == "unless-stopped"
 
     # Exactly 3 environment entries
