@@ -304,9 +304,6 @@ ENV LANG=C.UTF-8 \
     PGID=1000 \
     UMASK=022 \
     STIRLING_TEMPFILES_DIRECTORY=/tmp/stirling-pdf \
-    TMPDIR=/tmp/stirling-pdf \
-    TEMP=/tmp/stirling-pdf \
-    TMP=/tmp/stirling-pdf \
     DBUS_SESSION_BUS_ADDRESS=/dev/null \
     SAL_TMP=/tmp/stirling-pdf/libre
 
@@ -490,6 +487,10 @@ RUN set -eux; \
     test "$(find /app/classes/static -type f \( -name '*.gz' -o -name '*.br' \) | wc -l)" = "0"; \
     test "$(find /app/lib -name 'tesseract-*-linux-*.jar' -o -name 'leptonica-*-linux-*.jar' | wc -l)" = "0"; \
     rm -rf /tmp/*
+
+ENV TMPDIR=/tmp/stirling-pdf \
+    TEMP=/tmp/stirling-pdf \
+    TMP=/tmp/stirling-pdf
 
 LABEL org.opencontainers.image.title="Stirling-PDF (Complete Slim)" \
       org.opencontainers.image.description="Full Stirling-PDF on Debian Trixie with custom jlink JRE 25, deduplicated fonts/static assets, on-demand FFDetr model, Ghostscript, QPDF, Tesseract OCR, and OCRmyPDF" \
