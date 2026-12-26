@@ -133,14 +133,14 @@ RUN set -eux; \
     java -Djarmode=tools -jar /tmp/app.jar extract --layers --destination /layers; \
     sh /tmp/slim-onnxruntime.sh /layers/dependencies "${TARGETARCH}"; \
     mkdir -p /out/app/classes /out/app/lib; \
-    for d in /layers/dependencies /layers/snapshot-dependencies; do \
+    for d in /layers/dependencies /layers/snapshot-dependencies /layers/application; do \
         if [ -d "${d}/lib" ]; then \
             cp -a "${d}/lib/." /out/app/lib/; \
         elif [ -d "${d}/BOOT-INF/lib" ]; then \
             cp -a "${d}/BOOT-INF/lib/." /out/app/lib/; \
         fi; \
     done; \
-    APP_PART="$(find /layers/application -maxdepth 2 -name '*.jar' | head -n 1)"; \
+    APP_PART="$(find /layers/application -maxdepth 1 -name '*.jar' | head -n 1)"; \
     if [ -n "${APP_PART}" ]; then \
         unzip -qo "${APP_PART}" -d /out/app/classes; \
         if [ -d /out/app/classes/BOOT-INF/classes ]; then \
@@ -486,6 +486,8 @@ RUN set -eux; \
     ! test -e /opt/stirling/preinstalled-models/ffdetr.onnx; \
     test "$(find /app/classes/static -type f \( -name '*.gz' -o -name '*.br' \) | wc -l)" = "0"; \
     test "$(find /app/lib -name 'tesseract-*-linux-*.jar' -o -name 'leptonica-*-linux-*.jar' | wc -l)" = "0"; \
+    test "$(find /app/lib -name 'common-*-plain.jar' | wc -l)" = "1"; \
+    test "$(find /app/lib -name 'proprietary-*-plain.jar' | wc -l)" = "1"; \
     rm -rf /tmp/*
 
 ENV TMPDIR=/tmp/stirling-pdf \
