@@ -27,7 +27,7 @@ env:
 
 jobs:
   build-and-verify:
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.platform_cfg.runner }}
     permissions:
       contents: read
       packages: write
