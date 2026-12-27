@@ -4,7 +4,7 @@
 
 ## Features
 
-- **Complete zrok2 Stack:** Runs official `openziti/zrok2` (`2.0.12`) alongside `openziti/ziti-controller` (`2.0.9`), `openziti/ziti-router` (`2.0.9`), PostgreSQL 16, and RabbitMQ 3.13 for dynamic named public shares.
+- **Complete zrok2 Stack:** Runs official `openziti/zrok2` (`2.0.12`) alongside `openziti/ziti-controller` (`2.0.9`), `openziti/ziti-router` (`2.0.9`), PostgreSQL 19, and RabbitMQ 3.13 for dynamic named public shares.
 - **Automated First-Boot Provisioning:** Automatically initializes OpenZiti PKI, enrolls the edge router, bootstraps the zrok2 database and `dynamicProxyController` service, creates the public namespace, and configures the AMQP-backed frontend.
 - **Auto-Generated Secrets:** Generates strong random credentials on install for `ZROK2_ADMIN_TOKEN`, `ZITI_PWD`, `ZROK2_DB_PASSWORD`, and `RABBITMQ_PASSWORD` instead of shipping static default passwords.
 - **Runtipi Port Compatibility:** Serves the zrok2 controller API and embedded web console on port `18080` and maps the dynamic wildcard share frontend to host port `8088` (avoiding Termix on port `8080`).

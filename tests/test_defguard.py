@@ -12,7 +12,7 @@ def test_defguard_config_fields_and_metadata(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "2.2.1"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 1
+    assert config["tipi_version"] >= 2
     assert set(config["categories"]) == {"network", "security", "utilities"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/defguard/defguard"
@@ -85,12 +85,12 @@ def test_defguard_compose_stack_and_adoption(repo_root, get_app_config, get_app_
         assert svc["restart"] == "unless-stopped"
 
     # Official pinned multi-arch images (no 'v' prefix on GHCR tags)
-    assert services["db"]["image"] == "postgres:18.7-alpine"
+    assert services["db"]["image"] == "postgres:19.0-alpine"
     assert services["edge"]["image"] == f"ghcr.io/defguard/defguard-proxy:{config['version']}"
     assert services["defguard-gateway"]["image"] == "ghcr.io/defguard/gateway:2.2.0"
     assert services["core"]["image"] == f"ghcr.io/defguard/defguard:{config['version']}"
 
-    # PostgreSQL 18 mounts /var/lib/postgresql (not legacy /var/lib/postgresql/data)
+    # PostgreSQL 19 mounts /var/lib/postgresql (not legacy /var/lib/postgresql/data)
     db = services["db"]
     assert db["volumes"] == ["${APP_DATA_DIR}/data/db:/var/lib/postgresql"]
     assert db["environment"]["POSTGRES_DB"] == "defguard"

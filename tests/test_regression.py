@@ -1891,7 +1891,7 @@ def test_reg_059_easytier_official_pinned_web_embed_and_clap_guards(repo_root, g
 
 def test_reg_060_defguard_official_stack_postgres18_and_deadlock_free_probes(repo_root, get_app_config, get_app_compose):
     """[REG-060] Defguard must pin official multi-arch images without 'v' tags (defguard:2.2.1,
-    defguard-proxy:2.2.1, gateway:2.2.0, postgres:18.7-alpine), mount Postgres 18 at /var/lib/postgresql,
+    defguard-proxy:2.2.1, gateway:2.2.0, postgres:19.0-alpine), mount Postgres 19 at /var/lib/postgresql,
     avoid host ports 80/443/8080 by mapping DEFGUARD_EDGE_PORT (8089) -> 8080, wire DEFGUARD_ADOPT_EDGE
     and DEFGUARD_ADOPT_GATEWAY dynamically to container names, auto-generate DEFGUARD_DB_PASSWORD via
     random, and use bash /dev/tcp healthchecks (no curl/wget in debian:13-slim) targeting gRPC 50051/50066
@@ -1913,7 +1913,7 @@ def test_reg_060_defguard_official_stack_postgres18_and_deadlock_free_probes(rep
 
     services = compose["services"]
     assert set(services.keys()) == {"db", "edge", "defguard-gateway", "core"}
-    assert services["db"]["image"] == "postgres:18.7-alpine"
+    assert services["db"]["image"] == "postgres:19.0-alpine"
     assert services["db"]["volumes"] == ["${APP_DATA_DIR}/data/db:/var/lib/postgresql"]
     assert services["edge"]["image"] == f"ghcr.io/defguard/defguard-proxy:{version}"
     assert services["defguard-gateway"]["image"] == "ghcr.io/defguard/gateway:2.2.0"

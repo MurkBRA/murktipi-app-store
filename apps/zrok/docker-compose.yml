@@ -164,7 +164,7 @@ services:
       - tipi_main_network
 
   postgresql:
-    image: postgres:16.16-alpine
+    image: postgres:19.0-alpine
     container_name: "${POSTGRES_CONTAINER_NAME:-zrok-postgres}"
     restart: unless-stopped
     environment:
@@ -173,7 +173,7 @@ services:
       POSTGRES_PASSWORD: "${ZROK2_DB_PASSWORD}"
       POSTGRES_DB: zrok2
     volumes:
-      - ${APP_DATA_DIR}/data/postgres:/var/lib/postgresql/data
+      - ${APP_DATA_DIR}/data/postgres:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U zrok2 -d zrok2"]
       interval: 5s

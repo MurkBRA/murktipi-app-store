@@ -5,10 +5,10 @@
   "port": 8000,
   "available": true,
   "categories": ["network", "security", "utilities"],
-  "description": "Open-source Zero-Trust access management and WireGuard VPN platform with multi-factor authentication (TOTP, FIDO2/WebAuthn), SSO/OIDC, and device posture verification. Bundles official ghcr.io/defguard/defguard:2.2.1, ghcr.io/defguard/defguard-proxy:2.2.1, ghcr.io/defguard/gateway:2.2.0, and postgres:18.7-alpine with automatic first-boot Edge/Gateway adoption, auto-generated database password, Core UI on port 8000, Edge enrollment proxy on port 8089, and WireGuard VPN on UDP 51820.",
+  "description": "Open-source Zero-Trust access management and WireGuard VPN platform with multi-factor authentication (TOTP, FIDO2/WebAuthn), SSO/OIDC, and device posture verification. Bundles official ghcr.io/defguard/defguard:2.2.1, ghcr.io/defguard/defguard-proxy:2.2.1, ghcr.io/defguard/gateway:2.2.0, and postgres:19.0-alpine with automatic first-boot Edge/Gateway adoption, auto-generated database password, Core UI on port 8000, Edge enrollment proxy on port 8089, and WireGuard VPN on UDP 51820.",
   "short_desc": "Zero-Trust WireGuard VPN with MFA and SSO",
   "author": "Defguard",
-  "tipi_version": 1,
+  "tipi_version": 2,
   "version": "2.2.1",
   "source": "https://github.com/defguard/defguard",
   "website": "https://defguard.net",
@@ -19,7 +19,7 @@
     {
       "type": "random",
       "label": "DEFGUARD_DB_PASSWORD",
-      "hint": "Password for the bundled PostgreSQL 18 database (user and database: defguard). Auto-generated on install.",
+      "hint": "Password for the bundled PostgreSQL 19 database (user and database: defguard). Auto-generated on install.",
       "min": 24,
       "env_variable": "DEFGUARD_DB_PASSWORD",
       "required": true
@@ -109,7 +109,7 @@
     {
       "type": "text",
       "label": "db_container_name",
-      "hint": "Custom Docker container name for PostgreSQL 18. Default: defguard-db (if left blank, falls back to defguard-db).",
+      "hint": "Custom Docker container name for PostgreSQL 19. Default: defguard-db (if left blank, falls back to defguard-db).",
       "placeholder": "defguard-db",
       "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
       "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",

@@ -27,7 +27,7 @@ def test_zrok_config_fields_and_metadata(get_app_config):
     assert config["exposable"] is True
     assert config["version"] == "2.0.12"
     assert config["version"] != "latest"
-    assert config["tipi_version"] >= 1
+    assert config["tipi_version"] >= 2
     assert set(config["categories"]) == {"network", "security", "utilities"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/openziti/zrok"
@@ -106,7 +106,8 @@ def test_zrok_compose_stack_networking_and_generated_yaml(repo_root, get_app_con
     assert services["ziti-controller"]["image"] == "openziti/ziti-controller:2.0.9"
     assert services["ziti-router-init"]["image"] == "openziti/ziti-controller:2.0.9"
     assert services["ziti-router"]["image"] == "openziti/ziti-router:2.0.9"
-    assert services["postgresql"]["image"] == "postgres:16.16-alpine"
+    assert services["postgresql"]["image"] == "postgres:19.0-alpine"
+    assert services["postgresql"]["volumes"] == ["${APP_DATA_DIR}/data/postgres:/var/lib/postgresql"]
     assert services["rabbitmq"]["image"] == "rabbitmq:3.13-management-alpine"
     assert services["zrok2-init"]["image"] == f"openziti/zrok2:{config['version']}"
     assert services["zrok2-controller"]["image"] == f"openziti/zrok2:{config['version']}"
