@@ -3,17 +3,22 @@
 > Documento para instruir uma IA (ou pessoa) a produzir imagens Docker **mínimas, reprodutíveis, seguras e rápidas de parar**.
 > Baseado em práticas aplicadas e medidas neste repositório (`murktipi-app-store`):
 >
-> | Imagem | Antes | Depois | Redução |
+> | Imagem | Antes | Depois (`amd64` / `arm64`) | Redução (`amd64`) |
 > |---|---|---|---|
-> | `pic-smaller` | 85,12 MiB | **6,65 MiB** | -92,2% |
-> | `email-oauth2-proxy-ui` | — | **3,60 MiB** | `FROM scratch` |
-> | `camoufox` | 215,44 MiB | **187,53 MiB** | -13,0% |
-> | `brave` (vs `lscr.io/linuxserver/brave`) | 718,69 MiB | **453,59 MiB**¹ | -36,9% |
-> | `stirling-pdf` (vs `stirlingtools/stirling-pdf:3.6.3`) | 666,7 MiB | **460,7 MiB**² | -30,9% |
+> | `pic-smaller` | 85,12 MiB | **6,70 / 6,46 MiB**³ | -92,1% |
+> | `email-oauth2-proxy-ui` | — | **3,60 / 3,29 MiB** | `FROM scratch` |
+> | `camoufox` | 215,44 MiB | **187,20 / 183,96 MiB** | -13,1% |
+> | `zendriver` | 306,94 MiB | **297,66 / 298,72 MiB**⁴ | -3,0% |
+> | `spiral-pool-dashboard` | 57,43 MiB | **42,58 / 44,42 MiB**⁴ | -25,9% |
+> | `spiral-pool-stratum` | 76,79 MiB | **62,86 / 61,73 MiB**⁴ | -18,1% |
+> | `brave` (vs `lscr.io/linuxserver/brave`) | 718,69 MiB | **453,22 / 434,36 MiB**¹ | -36,9% |
+> | `stirling-pdf` (vs `stirlingtools/stirling-pdf:3.6.3`) | 666,7 MiB | **460,69 / 455,71 MiB**² | -30,9% |
 >
-> Tamanhos medidos no GHCR (camadas comprimidas, `linux/amd64`).
+> Tamanhos medidos no GHCR (soma de `layers[].size`, camadas comprimidas).
 > ¹ Com stack GPU VA-API/Vulkan/NVIDIA EGL + fontes Noto + Selkies `2.3.1` (~1,75 GB descomprimido vs ~2,90 GB do `lscr.io/linuxserver/brave`).
-> ² Medido no build `linux/amd64` do PR #31 após substituir `unpaper` do apt por build estático mínimo (`860 KB`, eliminando 66 pacotes / `112,5 MiB`) e manter apenas `.br` pré-comprimidos (sem `.gz` duplicados) + `text/javascript` dinâmico. Pré-PR #31 com `.br` + `.gz` era `539,86 MiB`; sem nenhum pré-comprimido (mas com bug de JS cru) era `474,9 MiB`.
+> ² Medido após substituir `unpaper` do apt por build estático mínimo (`860 KB`, eliminando 66 pacotes / `112,5 MiB`) e manter apenas `.br` pré-comprimidos (sem `.gz` duplicados) + `text/javascript` dinâmico (PR #31). Pré-PR #31 com `.br` + `.gz` era `539,86 MiB`; sem nenhum pré-comprimido (mas com bug de JS cru) era `474,9 MiB`.
+> ³ Inclui `+0,05 MiB` da compressão dinâmica `gzip` para `.mjs`/`.css`/`.wasm` adicionada no PR #32 (`6,65` → `6,70 MiB` em `amd64`).
+> ⁴ Tamanhos publicados no GHCR após o PR #32 (`dbus-x11` + poda desktop no `zendriver`; multi-stage/strip/sem `curl` e `pip` no `spiral-pool-dashboard`; extração de `pg_isready`/`psql` sem Perl 5.40 no `spiral-pool-stratum`).
 
 ---
 
@@ -381,7 +386,7 @@ ENTRYPOINT ["/app"]
 - `packages/email-oauth2-proxy-ui/Dockerfile` — Go em `scratch`, cross-compile sem QEMU.
 - `packages/camoufox/Dockerfile` — Python slim multi-stage, strip, non-root, `dbus-x11`.
 - `packages/zendriver/Dockerfile` — Python 3.15 + Chromium slim, `dbus-x11`, zero systemd/Adwaita.
-- `packages/spiral-pool/dashboard/Dockerfile` — Python 3.14 slim multi-stage, strip, zero `curl`/pip.
+- `packages/spiral-pool/dashboard/Dockerfile` — Python slim multi-stage, strip, zero `curl`/pip.
 - `packages/spiral-pool/stratum/Dockerfile` — Go cross-compile + binários C `pg_isready`/`psql` sem `48 MiB` de Perl.
 - `packages/brave/Dockerfile` — navegador + Selkies em `debian:trixie-slim`, supervisor Go.
 - `packages/stirling-pdf/Dockerfile` — Debian Trixie + `jlink` JRE 25 + `unpaper 7.0.0` estático mínimo (sem codecs FFmpeg) + `.br` pré-comprimidos e `text/javascript`.
