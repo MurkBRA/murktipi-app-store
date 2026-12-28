@@ -1,3 +1,4 @@
+import re
 import pytest
 
 from PIL import Image
@@ -105,8 +106,8 @@ def test_spiral_pool_dockerfiles_and_workflow(repo_root, get_app_config):
     assert f"ARG SPIRAL_POOL_VERSION={version}" in dash_df
     assert "debian:trixie-slim@sha256:" in stratum_df
     assert "debian:trixie-slim@sha256:" in dash_df
-    assert "python:3.14-slim-trixie@sha256:" in dash_df
-    assert "golang:1.26.12-trixie@sha256:" in stratum_df
+    assert re.search(r"python:3\.\d+-slim-trixie@sha256:[0-9a-f]{64}", dash_df)
+    assert re.search(r"golang:1\.\d+(?:\.\d+)?-trixie@sha256:[0-9a-f]{64}", stratum_df)
     assert "AS pg-tools" in stratum_df
     assert "libperl.so*" in stratum_df
     assert "STOPSIGNAL SIGTERM" in stratum_df
