@@ -239,7 +239,7 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_cloakbrowser.py`: Testes específicos do CloakBrowser (imagem oficial `cloakhq/cloakbrowser:0.8.1`, mapeamento `9227 -> 9222`, `CLOAKBROWSER_LICENSE_KEY` obrigatória e mascarada, `CLOAKBROWSER_RELEASE_CHANNEL`, `CLOAKSERVE_IDLE_TIMEOUT`, volumes de perfis e cache, healthcheck em `GET /` e `logo.jpg`).
 - `tests/test_arr_mcp.py`: Testes específicos do arr-mcp (imagem oficial `ghcr.io/bardesss/arr-mcp:2.11.2`, porta `6060 -> 6060` com `exposable: true`, persistência `/config`, `no-new-privileges:true`, guardas `${VAR:-default}` para `PUID`/`PGID`/`LOG_LEVEL`, healthcheck `127.0.0.1:6060/healthz` e `logo.jpg`).
 - `tests/test_stirling_pdf.py`: Testes específicos do Stirling-PDF (`ghcr.io/murkbra/stirling-pdf:3.6.3` em Debian Trixie + `jlink` JRE 25, porta `8082 -> 8080`, deduplicação de fontes, `.br` preservado sem `.gz` duplicados e `text/javascript`, `unpaper` estático mínimo sem `libavcodec61`, `-PtesseractPlatforms=none`, ONNX engine com `ffdetr.onnx` sob demanda, workflow multi-arch com smoke test real de compressão JS/CSS, OCR `eng`+`por` e `ocrmypdf --clean --deskew`, healthcheck Python e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-070`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-073`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---
