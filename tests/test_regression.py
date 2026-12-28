@@ -2340,6 +2340,76 @@ def test_reg_068_stirling_pdf_complete_slim_image_and_deduplication(repo_root, g
     assert (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").exists()
 
 
+def test_reg_071_zendriver_uses_dbus_x11_without_systemd_and_prunes_desktop_bloat(repo_root):
+    """[REG-071] Zendriver must install dbus-x11 to avoid pulling dbus-user-session/systemd
+    (~16.4 MiB + systemd CVE surface), prune Adwaita icons (except index.theme), GTK emoji,
+    MIME packages, bash-completion, docs/man/info, and verify ! command -v systemctl in CI."""
+    df_text = (repo_root / "packages" / "zendriver" / "Dockerfile").read_text(encoding="utf-8")
+    assert "dbus-x11" in df_text
+    assert "/usr/share/icons/Adwaita -mindepth 1 ! -name 'index.theme' -delete" in df_text
+    assert "/usr/share/gtk-3.0/emoji" in df_text
+    assert "/usr/share/mime/packages" in df_text
+    assert "/usr/share/info/*" in df_text
+    assert "COPY --link --from=builder" in df_text
+
+    wf_text = (repo_root / ".github" / "workflows" / "docker-zendriver.yml").read_text(encoding="utf-8")
+    assert "! command -v systemctl" in wf_text
+    assert "! test -e /usr/share/icons/Adwaita/cursors" in wf_text
+
+
+def test_reg_072_spiral_pool_eliminates_perl_bloat_and_uses_slim_multistage_dashboard(repo_root):
+    """[REG-072] spiral-pool-stratum must not install postgresql-client (which pulls ~48.1 MiB
+    of Perl 5.40 for pg_wrapper); it must extract pg_isready/psql C binaries in a pg-tools stage
+    with libpq5/libreadline8t64. spiral-pool-dashboard must use digest-pinned multi-stage build,
+    strip ELF extensions, drop pip/curl/stdlib dev extras, use Python healthcheck, and set
+    STOPSIGNAL SIGTERM on both images."""
+    stratum_df = (repo_root / "packages" / "spiral-pool" / "stratum" / "Dockerfile").read_text(encoding="utf-8")
+    assert "golang:1.26.12-trixie@sha256:" in stratum_df
+    assert "debian:trixie-slim@sha256:" in stratum_df
+    assert "AS pg-tools" in stratum_df
+    assert "libpq5" in stratum_df
+    assert "libreadline8t64" in stratum_df
+    assert "ENV DEBIAN_FRONTEND=" not in stratum_df
+    assert "STOPSIGNAL SIGTERM" in stratum_df
+    stratum_rt_apt = stratum_df.split("AS runtime", 1)[1].split("apt-get install", 1)[1].split(";", 1)[0]
+    assert "postgresql-client" not in stratum_rt_apt
+    assert "libperl.so*" in stratum_df
+
+    dash_df = (repo_root / "packages" / "spiral-pool" / "dashboard" / "Dockerfile").read_text(encoding="utf-8")
+    assert "python:3.14-slim-trixie@sha256:" in dash_df
+    assert "debian:trixie-slim@sha256:" in dash_df
+    assert "AS builder" in dash_df and "AS runtime" in dash_df
+    assert "strip --strip-unneeded" in dash_df
+    assert "! command -v curl" in dash_df and "! command -v pip" in dash_df
+    assert "STOPSIGNAL SIGTERM" in dash_df
+    assert "urllib.request.urlopen('http://127.0.0.1:1618/api/health/live'" in dash_df
+
+    wf_text = (repo_root / ".github" / "workflows" / "docker-spiral-pool.yml").read_text(encoding="utf-8")
+    assert "libperl.so*" in wf_text
+    assert "psql --version" in wf_text
+    assert "! command -v curl" in wf_text and "! command -v pip" in wf_text
+
+
+def test_reg_073_pic_smaller_compresses_js_css_wasm_with_vary_accept_encoding(repo_root):
+    """[REG-073] Applying the Stirling-PDF text/javascript compression lesson across the store:
+    Pic Smaller's Go static server must compress text/javascript, text/css, text/html, and
+    application/wasm dynamically with gzip, set Vary: Accept-Encoding, respect gzip;q=0, and
+    verify compression on real .mjs and .wasm assets in CI."""
+    main_go = (repo_root / "packages" / "pic-smaller" / "main.go").read_text(encoding="utf-8")
+    assert '"compress/gzip"' in main_go
+    assert '"text/javascript"' in main_go
+    assert '"application/wasm"' in main_go
+    assert 'w.Header().Add("Vary", "Accept-Encoding")' in main_go
+    assert "acceptsGzip(r)" in main_go
+
+    main_test = (repo_root / "packages" / "pic-smaller" / "main_test.go").read_text(encoding="utf-8")
+    assert "TestGzipCompressionForStaticAssets" in main_test
+
+    wf_text = (repo_root / ".github" / "workflows" / "docker-pic-smaller.yml").read_text(encoding="utf-8")
+    assert "content-encoding:[[:space:]]*gzip" in wf_text
+    assert "vary:.*Accept-Encoding" in wf_text
+
+
 def test_reg_069_stirling_pdf_preserves_precompressed_static_assets_and_text_javascript_mime(repo_root):
     """[REG-069] Upstream Stirling-PDF lists application/javascript (not text/javascript) in
     server.compression.mime-types, while Jetty serves .js bundles as text/javascript. Deleting

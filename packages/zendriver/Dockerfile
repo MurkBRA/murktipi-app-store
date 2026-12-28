@@ -80,13 +80,28 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates \
         chromium \
+        dbus-x11 \
         fonts-liberation \
         xvfb \
-    && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
+    && if [ -d /usr/share/icons/Adwaita ]; then find /usr/share/icons/Adwaita -mindepth 1 ! -name 'index.theme' -delete; fi \
+    && rm -rf \
+        /usr/share/gtk-3.0/emoji \
+        /usr/share/mime/packages \
+        /usr/share/bash-completion \
+        /usr/share/doc/* \
+        /usr/share/man/* \
+        /usr/share/info/* \
+        /var/lib/apt/lists/* \
+        /var/cache/apt/archives/* \
+        /var/cache/debconf/* \
+        /var/log/apt/* \
+        /var/log/dpkg.log \
+        /var/tmp/* \
+        /tmp/*
 
-COPY --from=builder /opt/py-runtime/bin/ /usr/local/bin/
-COPY --from=builder /opt/py-runtime/lib/ /usr/local/lib/
-COPY --from=builder /opt/venv /opt/venv
+COPY --link --from=builder /opt/py-runtime/bin/ /usr/local/bin/
+COPY --link --from=builder /opt/py-runtime/lib/ /usr/local/lib/
+COPY --link --from=builder /opt/venv /opt/venv
 
 RUN ldconfig \
     && groupadd -g 1000 zendriver \

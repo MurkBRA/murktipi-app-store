@@ -137,6 +137,9 @@ RUN apt-get update \
         /usr/share/gtk-3.0/emoji \
         /usr/share/mime/packages \
         /usr/share/bash-completion \
+        /usr/share/doc/* \
+        /usr/share/man/* \
+        /usr/share/info/* \
         /var/lib/apt/lists/* \
         /var/cache/apt/archives/* \
         /var/cache/debconf/* \

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,6 +67,78 @@ func TestStaticRoutingAndMimeTypes(t *testing.T) {
 				t.Fatalf("body=%q want substring %q", rec.Body.String(), tc.wantBodySub)
 			}
 		})
+	}
+}
+
+func TestGzipCompressionForStaticAssets(t *testing.T) {
+	largeJS := strings.Repeat("export const value = 'pic-smaller-compression-test';\n", 80)
+	largeWasm := append([]byte{0x00, 0x61, 0x73, 0x6d}, []byte(strings.Repeat("ABCD1234", 300))...)
+	fsys := fstest.MapFS{
+		"_next/static/chunks/large.js": {Data: []byte(largeJS)},
+		"wasm/large.wasm":              {Data: largeWasm},
+		"tiny.js":                      {Data: []byte("console.log(1)")},
+	}
+	handler := newStaticHandler(fsys)
+
+	for _, tc := range []struct {
+		path   string
+		wantCT string
+		rawLen int
+	}{
+		{"/_next/static/chunks/large.js", "text/javascript", len(largeJS)},
+		{"/wasm/large.wasm", "application/wasm", len(largeWasm)},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d want=200", rec.Code)
+			}
+			if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+				t.Fatalf("Content-Encoding=%q want=gzip", got)
+			}
+			if got := rec.Header().Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+				t.Fatalf("Vary=%q missing Accept-Encoding", got)
+			}
+			if got := rec.Header().Get("Content-Type"); !strings.Contains(got, tc.wantCT) {
+				t.Fatalf("Content-Type=%q want substring %q", got, tc.wantCT)
+			}
+			if rec.Body.Len() >= tc.rawLen {
+				t.Fatalf("compressed len=%d not smaller than raw len=%d", rec.Body.Len(), tc.rawLen)
+			}
+			gr, err := gzip.NewReader(rec.Body)
+			if err != nil {
+				t.Fatalf("gzip.NewReader failed: %v", err)
+			}
+			defer gr.Close()
+			if out, err := io.ReadAll(gr); err != nil || len(out) != tc.rawLen {
+				t.Fatalf("decompressed len=%d err=%v want=%d", len(out), err, tc.rawLen)
+			}
+		})
+	}
+
+	// Clients refusing gzip must receive uncompressed body
+	req := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/large.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("Content-Encoding=%q want empty for gzip;q=0", got)
+	}
+	if rec.Body.Len() != len(largeJS) {
+		t.Fatalf("body len=%d want=%d", rec.Body.Len(), len(largeJS))
+	}
+
+	// Tiny assets (<1024 bytes) skip compression
+	reqTiny := httptest.NewRequest(http.MethodGet, "/tiny.js", nil)
+	reqTiny.Header.Set("Accept-Encoding", "gzip")
+	recTiny := httptest.NewRecorder()
+	handler.ServeHTTP(recTiny, reqTiny)
+	if got := recTiny.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("tiny asset Content-Encoding=%q want empty", got)
 	}
 }
 

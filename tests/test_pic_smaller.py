@@ -55,6 +55,11 @@ def test_pic_smaller_compose_and_workflow(repo_root, get_app_config, get_app_com
     assert "FROM scratch" in df_text
     assert "USER 65532:65532" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text
+    main_go = (pkg_dir / "main.go").read_text(encoding="utf-8")
+    assert '"compress/gzip"' in main_go
+    assert '"text/javascript"' in main_go
+    assert '"application/wasm"' in main_go
+    assert "Accept-Encoding" in main_go
 
     workflow = repo_root / ".github" / "workflows" / "docker-pic-smaller.yml"
     assert workflow.exists(), "docker-pic-smaller.yml workflow must exist"

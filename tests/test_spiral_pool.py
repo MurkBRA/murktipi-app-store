@@ -103,6 +103,15 @@ def test_spiral_pool_dockerfiles_and_workflow(repo_root, get_app_config):
 
     assert f"ARG SPIRAL_POOL_VERSION={version}" in stratum_df
     assert f"ARG SPIRAL_POOL_VERSION={version}" in dash_df
+    assert "debian:trixie-slim@sha256:" in stratum_df
+    assert "debian:trixie-slim@sha256:" in dash_df
+    assert "python:3.14-slim-trixie@sha256:" in dash_df
+    assert "golang:1.26.12-trixie@sha256:" in stratum_df
+    assert "AS pg-tools" in stratum_df
+    assert "libperl.so*" in stratum_df
+    assert "STOPSIGNAL SIGTERM" in stratum_df
+    assert "STOPSIGNAL SIGTERM" in dash_df
+    assert "ENV DEBIAN_FRONTEND=" not in stratum_df
     assert "INSTALL_DIR=/spiralpool" in stratum_df
     assert "${INSTALL_DIR}/defaults/config.docker.template" in stratum_df
     assert "/spiralpool/defaults/config.docker.template" in wrapper

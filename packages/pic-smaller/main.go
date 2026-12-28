@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
@@ -15,9 +16,60 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, 5)
+		return w
+	},
+}
+
+func isCompressibleType(contentType string) bool {
+	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	switch ct {
+	case "text/html",
+		"text/javascript",
+		"application/javascript",
+		"text/css",
+		"text/plain",
+		"application/json",
+		"application/xml",
+		"application/wasm",
+		"image/svg+xml":
+		return true
+	default:
+		return false
+	}
+}
+
+func acceptsGzip(r *http.Request) bool {
+	ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
+	for _, part := range strings.Split(ae, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		fields := strings.Split(part, ";")
+		if strings.TrimSpace(fields[0]) != "gzip" {
+			continue
+		}
+		for _, param := range fields[1:] {
+			param = strings.TrimSpace(param)
+			if strings.HasPrefix(param, "q=") {
+				q := strings.TrimSpace(strings.TrimPrefix(param, "q="))
+				if q == "0" || q == "0.0" || q == "0.00" || q == "0.000" {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
 
 func init() {
 	// Register explicit MIME types so FROM scratch (without /etc/mime.types)
@@ -144,10 +196,14 @@ func serveFile(root fs.FS, name string, status int, w http.ResponseWriter, r *ht
 		return
 	}
 
-	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); ct != "" {
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+	if ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.Header().Set("Cache-Control", cacheControlFor(name))
+	if isCompressibleType(ct) {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
 
 	if status != http.StatusOK {
 		data, readErr := io.ReadAll(f)
@@ -159,6 +215,23 @@ func serveFile(root fs.FS, name string, status int, w http.ResponseWriter, r *ht
 		if r.Method != http.MethodHead {
 			_, _ = w.Write(data)
 		}
+		return
+	}
+
+	// Serve gzip dynamically for JS/CSS/HTML/WASM/SVG assets when the client accepts it
+	// (avoiding Stirling-PDF's uncompressed text/javascript pitfall with zero image bloat).
+	if r.Method == http.MethodGet &&
+		r.Header.Get("Range") == "" &&
+		info.Size() >= 1024 &&
+		isCompressibleType(ct) &&
+		acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		gz := gzipWriterPool.Get().(*gzip.Writer)
+		gz.Reset(w)
+		_, _ = io.Copy(gz, f)
+		_ = gz.Close()
+		gzipWriterPool.Put(gz)
 		return
 	}
 
