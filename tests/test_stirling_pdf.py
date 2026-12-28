@@ -96,6 +96,8 @@ def test_stirling_pdf_compose_dockerfile_and_workflow(repo_root, get_app_config,
     assert "slim-onnxruntime.sh" in df_text
     assert "ln -s /app/classes/static/fonts /usr/share/fonts/truetype/stirling" in df_text
     assert "LD_LIBRARY_PATH=/opt/jre/lib:/opt/jre/lib/server ldd" in df_text
+    assert "-name '*.gz' -o -name '*.br' \\) -delete" not in df_text
+    assert "text/javascript" in df_text
     assert "! command -v curl" in df_text
     assert "ffdetr.onnx" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text
@@ -111,6 +113,8 @@ def test_stirling_pdf_compose_dockerfile_and_workflow(repo_root, get_app_config,
     assert "sbom: true" in wf_text
     assert "provenance: mode=max" in wf_text
     assert "api/v1/misc/ocr-pdf" in wf_text
+    assert "br, gzip:br" in wf_text
+    assert "gzip:gzip" in wf_text
 
 
 def test_stirling_pdf_logo_is_square_jpg(apps_dir):

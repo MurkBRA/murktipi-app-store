@@ -14,8 +14,9 @@
 # Cleanups vs official stirlingtools/stirling-pdf:3.6.3 (666.7 MiB compressed):
 #   1. debian:trixie-slim base instead of ubuntu:noble + stirling-pdf-base
 #   2. Custom jlink JRE 25 (only required runtime modules, stripped, zip-6)
-#   3. Drops ~64.6 MiB of duplicate precompressed .gz/.br static files
-#      (WebMvcConfig falls back cleanly; Jetty compresses responses on demand)
+#   3. Keeps precompressed .br/.gz static siblings so WebMvcConfig serves
+#      zero-CPU Brotli/gzip bundles directly, and adds text/javascript to
+#      server.compression.mime-types as a dynamic fallback
 #   4. Single copy of bundled fonts at /app/classes/static/fonts symlinked into
 #      /usr/share/fonts/truetype/stirling (eliminates 4x font duplication and
 #      skips redundant apt font packages such as fonts-noto-extra/cjk/core)
@@ -114,7 +115,8 @@ RUN --mount=type=cache,id=stirling-pdf-npm-cache,target=/root/.npm,sharing=locke
 
 # =============================================================================
 # Stage 3: Extract exploded Spring Boot 4 layout, slim ONNX Runtime for
-# TARGETARCH, and strip duplicate .gz/.br precompressed static files (~64.6 MiB).
+# TARGETARCH, keep precompressed .br/.gz static assets, and add text/javascript
+# to server.compression.mime-types as dynamic compression fallback.
 # =============================================================================
 FROM --platform=$BUILDPLATFORM gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4 AS jar-extract
 
@@ -154,17 +156,25 @@ RUN set -eux; \
         find /layers -maxdepth 4 >&2; \
         exit 1; \
     fi; \
-    # Drop precompressed .gz/.br siblings: WebMvcConfig.PreferredEncodingResourceResolver
-    # falls back cleanly to raw files and Jetty compresses responses dynamically.
-    BEFORE_STATIC="$(du -sm /out/app/classes/static | cut -f1)"; \
-    find /out/app/classes/static -type f \( -name '*.gz' -o -name '*.br' \) -delete; \
-    AFTER_STATIC="$(du -sm /out/app/classes/static | cut -f1)"; \
-    echo "Pruned static precompressed siblings: ${BEFORE_STATIC}MB -> ${AFTER_STATIC}MB"; \
+    # Keep precompressed .br/.gz siblings: upstream server.compression.mime-types
+    # lists application/javascript but omits text/javascript (the Content-Type
+    # Jetty sends for .js bundles). Precompressed siblings avoid sending raw JS
+    # and eliminate per-request CPU compression via PreferredEncodingResourceResolver.
+    grep -q '^server\.compression\.mime-types=' /out/app/classes/application.properties; \
+    if ! grep -q '^server\.compression\.mime-types=.*text/javascript' /out/app/classes/application.properties; then \
+        sed -i 's/^\(server\.compression\.mime-types=.*application\/javascript\)/\1,text\/javascript/' /out/app/classes/application.properties; \
+    fi; \
+    grep -q '^server\.compression\.mime-types=.*text/javascript' /out/app/classes/application.properties; \
+    BR_COUNT="$(find /out/app/classes/static -type f -name '*.br' | wc -l)"; \
+    GZ_COUNT="$(find /out/app/classes/static -type f -name '*.gz' | wc -l)"; \
+    STATIC_MB="$(du -sm /out/app/classes/static | cut -f1)"; \
+    echo "Kept precompressed static siblings: ${BR_COUNT} .br, ${GZ_COUNT} .gz (${STATIC_MB}MB total static)"; \
     test -f /out/app/classes/application.properties; \
     test -f /out/app/classes/stirling/software/SPDF/SPDFApplication.class; \
     test -d /out/app/classes/static/fonts; \
     test "$(find /out/app/classes/static/fonts -maxdepth 1 -name '*.ttf' | wc -l)" -gt 20; \
-    test "$(find /out/app/classes/static -type f \( -name '*.gz' -o -name '*.br' \) | wc -l)" = "0"; \
+    test "${BR_COUNT}" -gt 0; \
+    test "${GZ_COUNT}" -gt 0; \
     test "$(find /out/app/lib -name '*.jar' | wc -l)" -gt 100; \
     chmod -R a+rX /out/app
 
@@ -484,7 +494,9 @@ RUN set -eux; \
     test -L /usr/share/fonts/truetype/stirling; \
     ! command -v curl; \
     ! test -e /opt/stirling/preinstalled-models/ffdetr.onnx; \
-    test "$(find /app/classes/static -type f \( -name '*.gz' -o -name '*.br' \) | wc -l)" = "0"; \
+    test "$(find /app/classes/static -type f -name '*.br' | wc -l)" -gt 0; \
+    test "$(find /app/classes/static -type f -name '*.gz' | wc -l)" -gt 0; \
+    grep -q '^server\.compression\.mime-types=.*text/javascript' /app/classes/application.properties; \
     test "$(find /app/lib -name 'tesseract-*-linux-*.jar' -o -name 'leptonica-*-linux-*.jar' | wc -l)" = "0"; \
     test "$(find /app/lib -name 'common-*-plain.jar' | wc -l)" = "1"; \
     test "$(find /app/lib -name 'proprietary-*-plain.jar' | wc -l)" = "1"; \
