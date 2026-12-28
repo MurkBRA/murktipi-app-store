@@ -2344,26 +2344,49 @@ def test_reg_069_stirling_pdf_preserves_precompressed_static_assets_and_text_jav
     """[REG-069] Upstream Stirling-PDF lists application/javascript (not text/javascript) in
     server.compression.mime-types, while Jetty serves .js bundles as text/javascript. Deleting
     precompressed .br/.gz static siblings caused all JS bundles to be served uncompressed and
-    CSS bundles to incur per-request dynamic gzip CPU overhead. The image must preserve .br/.gz
-    siblings, add text/javascript to server.compression.mime-types as fallback, and verify
-    Brotli/gzip Content-Encoding on primary JS and CSS bundles in CI."""
+    CSS bundles to incur per-request dynamic gzip CPU overhead. The image must preserve .br
+    (Brotli) siblings for zero-CPU modern browser serving, drop duplicate .gz siblings (~35.8 MiB),
+    add text/javascript to server.compression.mime-types as dynamic gzip fallback, and verify both
+    Brotli and gzip Content-Encoding on primary JS and CSS bundles in CI."""
     df_text = (repo_root / "packages" / "stirling-pdf" / "Dockerfile").read_text(encoding="utf-8")
     assert "-name '*.gz' -o -name '*.br' \\) -delete" not in df_text
+    assert "find /out/app/classes/static -type f -name '*.gz' -delete" in df_text
     assert "find /out/app/classes/static -type f -name '*.br' | wc -l" in df_text
-    assert "find /out/app/classes/static -type f -name '*.gz' | wc -l" in df_text
     assert "find /app/classes/static -type f -name '*.br' | wc -l" in df_text
     assert "find /app/classes/static -type f -name '*.gz' | wc -l" in df_text
     assert "text/javascript" in df_text
     assert "server\\.compression\\.mime-types=.*text/javascript" in df_text
 
     wf_text = (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").read_text(encoding="utf-8")
-    assert 'wc -l)" = "0"' not in wf_text.split("jpdfium-natives")[0]
     assert "find /app/classes/static -type f -name \"*.br\" | wc -l" in wf_text
     assert "find /app/classes/static -type f -name \"*.gz\" | wc -l" in wf_text
     assert "server\\.compression\\.mime-types=.*text/javascript" in wf_text
     assert "JS_ASSET=" in wf_text and "CSS_ASSET=" in wf_text
     assert "br, gzip:br" in wf_text and "gzip:gzip" in wf_text
     assert "content-encoding:[[:space:]]*${EXPECTED}" in wf_text
+
+
+def test_reg_070_stirling_pdf_minimal_static_unpaper_without_ffmpeg_bloat(repo_root):
+    """[REG-070] Debian's unpaper package pulls 66 exclusive media/codec packages (~112.5 MiB:
+    libx265, libavcodec61, libcodec2, libsvtav1enc2, libaom3, libvpx9, librsvg2, etc.).
+    Stirling-PDF must compile unpaper 7.0.0 against a minimal static FFmpeg (image2 + file +
+    pbm/pgm/ppm/pam/png/bmp/tiff), exclude apt's unpaper and libavcodec/libx265 from runtime,
+    and smoke-test ocrmypdf --clean --deskew in CI."""
+    df_text = (repo_root / "packages" / "stirling-pdf" / "Dockerfile").read_text(encoding="utf-8")
+    assert "AS unpaper-build" in df_text
+    assert "ARG FFMPEG_VERSION=" in df_text
+    assert "ARG UNPAPER_VERSION=" in df_text
+    assert "--disable-everything" in df_text
+    assert "--enable-decoder=png,bmp,tiff,pbm,pgm,ppm,pam" in df_text
+    assert "COPY --link --from=unpaper-build /usr/local/bin/unpaper /usr/bin/unpaper" in df_text
+    runtime_section = df_text.split("AS runtime", 1)[1]
+    runtime_apt = runtime_section.split("apt-get install", 1)[1].split(";", 1)[0]
+    assert "unpaper" not in runtime_apt
+    assert "libavcodec.so*" in runtime_section
+
+    wf_text = (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").read_text(encoding="utf-8")
+    assert "libavcodec.so*" in wf_text
+    assert "ocrmypdf --clean --deskew" in wf_text
 
 
 
