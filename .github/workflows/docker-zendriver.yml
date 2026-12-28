@@ -85,6 +85,14 @@ jobs:
           docker images zendriver:ci-test
           docker history --no-trunc=false zendriver:ci-test
 
+          # Verify systemd and build/package bloat stay out of runtime
+          docker run --rm --entrypoint sh zendriver:ci-test -c '
+            ! command -v systemctl &&
+            ! command -v pip &&
+            ! command -v strip &&
+            ! test -e /usr/share/icons/Adwaita/cursors
+          '
+
           cleanup() {
             rc=$?
             if [ "$rc" -ne 0 ]; then

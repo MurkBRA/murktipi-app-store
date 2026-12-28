@@ -5,23 +5,30 @@
 >
 > | Imagem | Antes | Depois | Redução |
 > |---|---|---|---|
-> | `pic-smaller` | 85,12 MiB | **6,64 MiB** | -92,2% |
-> | `email-oauth2-proxy-ui` | — | **3,59 MiB** | `FROM scratch` |
-> | `camoufox` | 215,44 MiB | **187,42 MiB** | -13,0% |
-> | `brave` (vs `lscr.io/linuxserver/brave`) | 718,69 MiB | **391,28 MiB**¹ | -45,6% |
+> | `pic-smaller` | 85,12 MiB | **6,65 MiB** | -92,2% |
+> | `email-oauth2-proxy-ui` | — | **3,60 MiB** | `FROM scratch` |
+> | `camoufox` | 215,44 MiB | **187,53 MiB** | -13,0% |
+> | `brave` (vs `lscr.io/linuxserver/brave`) | 718,69 MiB | **453,59 MiB**¹ | -36,9% |
+> | `stirling-pdf` (vs `stirlingtools/stirling-pdf:3.6.3`) | 666,7 MiB | **460,7 MiB**² | -30,9% |
 >
 > Tamanhos medidos no GHCR (camadas comprimidas, `linux/amd64`).
-> ¹ Medição pré-stack GPU; com VA-API/Vulkan/NVIDIA EGL + fontes Noto + Selkies `2.3.1`, a imagem descomprimida fica em ~1,75 GB vs ~2,90 GB do `lscr.io/linuxserver/brave`.
+> ¹ Com stack GPU VA-API/Vulkan/NVIDIA EGL + fontes Noto + Selkies `2.3.1` (~1,75 GB descomprimido vs ~2,90 GB do `lscr.io/linuxserver/brave`).
+> ² Medido no build `linux/amd64` do PR #31 após substituir `unpaper` do apt por build estático mínimo (`860 KB`, eliminando 66 pacotes / `112,5 MiB`) e manter apenas `.br` pré-comprimidos (sem `.gz` duplicados) + `text/javascript` dinâmico. Pré-PR #31 com `.br` + `.gz` era `539,86 MiB`; sem nenhum pré-comprimido (mas com bug de JS cru) era `474,9 MiB`.
 
 ---
 
 ## 0. Instruções para a IA executora
 
-1. **Meça antes de mudar.** Registre o tamanho comprimido no registry (soma de `layers[].size` do manifest) e o tamanho descomprimido (`docker image inspect --format '{{.Size}}'`). Liste as maiores camadas (`docker history`) e os maiores pacotes (`dpkg-query -Wf '${Installed-Size}\t${Package}\n' | sort -n`).
-2. **Entenda o que o app realmente precisa em runtime** (binários, libs `.so`, dados, fontes, cursores, locales, certificados). Use `ldd`, `strace -f -e trace=file` ou o próprio log de erro do app.
-3. **Aplique as regras abaixo na ordem**, rebuild, **meça de novo** e **rode smoke tests**. Nunca declare redução sem número medido.
-4. **Toda remoção é uma hipótese**: valide com teste funcional real (não só "o container subiu").
-5. Prefira imagem oficial upstream se ela já for enxuta; só crie imagem própria quando houver ganho mensurável.
+1. **Meça antes de mudar — e compare a métrica certa.**
+   - **Comprimido no registry (download real):** soma de `layers[].size` no manifest GHCR (única comparação *apples-to-apples* entre arquiteturas).
+   - **Camadas / `docker history`:** mostra exatamente qual `RUN` ou `COPY` inflou a imagem.
+   - **Cuidado com `docker image inspect '{{.Size}}'` e `docker images`:** com containerd/Docker Desktop, `DISK USAGE` soma o content store comprimido **mais** as camadas descomprimidas em disco (ex.: `stirling-pdf` mostrou `1.55GB` local vs `539,86 MiB` comprimidos no GHCR), e runners diferentes (`ubuntu-latest` vs `ubuntu-24.04-arm`) podem reportar tamanhos comprimidos vs descomprimidos.
+   - **Cuidado com `dpkg-query Installed-Size`:** ele reflete o tamanho *antes* de `rm -rf`. Sempre confirme o espaço real em disco com `du -sh` (ex.: `gnupg-l10n` listava `4,9 MiB` no `dpkg-query`, mas ocupava apenas `4 KB` após `rm -rf /usr/share/locale/*`).
+2. **Entenda o que o app realmente precisa em runtime** (binários, libs `.so`, dados, fontes, cursores, locales, certificados). Use `ldd`, `strace -f -e trace=file`, `apt-get -s purge --auto-remove <pacote>` ou o próprio log de erro do app.
+3. **Audite nativos e bibliotecas duplicadas dentro de pacotes de linguagem** (JARs em `/app/lib/*.jar` carregando `.dll`/`.dylib`/`.so` de outras arquiteturas; wheels Python `*.libs` duplicando `libqpdf`/`libfreetype`/`libjpeg`).
+4. **Aplique as regras abaixo na ordem**, rebuild, **meça de novo** e **rode smoke tests**. Nunca declare redução sem número medido.
+5. **Toda remoção é uma hipótese**: valide com teste funcional real (não só "o container subiu") — inclusive compressão HTTP em `.js`/`.css` e execução real dos binários recompilados.
+6. Prefira imagem oficial upstream se ela já for enxuta; só crie imagem própria quando houver ganho mensurável.
 
 ---
 
@@ -84,7 +91,10 @@ RUN apt-get update \
 - `DEBIAN_FRONTEND` **inline**, não em `ENV` do runtime.
 - Debian Trixie: use nomes `t64` explícitos (`libasound2t64`, `libgtk-3-0t64`, `libcurl4t64`...) para resolver dependências virtuais.
 - Para HTTPS em repositório de terceiros, instale `ca-certificates` antes de adicionar o repo.
-- **Evite systemd por tabela:** em imagens GTK, `dbus-x11` satisfaz `dbus-session-bus` sem puxar `dbus-user-session` + `systemd` (~17 MiB).
+- **Evite systemd por tabela:** em imagens GTK/Chromium, `dbus-x11` satisfaz `dbus-session-bus` sem puxar `dbus-user-session` + `systemd` (~16–20 MiB e grande superfície de CVEs — aplicado em `camoufox`, `brave` e `zendriver`).
+- **Audite dependências transitivas ocultas com `apt-get -s purge --auto-remove <pkg>`:** pacotes pequenos frequentemente arrastam dezenas de MB inúteis. Exemplos reais deste repositório:
+  - **`unpaper` (Debian Trixie)** puxou **66 pacotes exclusivos de vídeo/áudio (`112,5 MiB`)** (`libx265-215`, `libavcodec61`, `libcodec2-1.2`, `libsvtav1enc2`, `librsvg2-2`, `libaom3`, `libvpx9`, etc.) apenas para limpar páginas P&B escaneadas no OCRmyPDF. **Solução:** stage `unpaper-build` compilando `unpaper 7.0.0` contra um `FFmpeg 7.1.6` estático mínimo (`--disable-everything --disable-asm`, `pbm/pgm/ppm/pam/png/bmp/tiff` + `image2` + `file` + `zlib`) → binário final de **`860 KB` (`amd64`) / `900 KB` (`arm64`)** ligado só a `libz`, `libm` e `libc`.
+  - **`postgresql-client` (Debian Trixie)** puxou **`48,1 MiB` de Perl completo** (`libperl5.40` + `perl-modules-5.40`) só por causa do wrapper Perl `pg_wrapper`, enquanto os binários C reais (`pg_isready`, `psql`) em `/usr/lib/postgresql/*/bin/` só dependem de `libpq5` (e `libreadline8t64` para `psql`). **Solução:** copiar apenas os binários C de um stage builder e instalar só `libpq5` (+ `libreadline8t64` se `psql` for necessário) no runtime.
 
 ### 2.7 Limpeza agressiva (no builder ou no mesmo `RUN`)
 - Python: remover `pip*`, `ensurepip`, `idlelib`, `tkinter`, `lib2to3`, `pydoc_data`, `test/`, `tests/`, `__pycache__`, `*.pyc`, `*.pyi`; `numpy/f2py`, `numpy/_core/include`, `numpy/testing`.
@@ -130,6 +140,15 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 ### 2.13 Compressão das camadas (opcional)
 - `--output type=image,compression=zstd,force-compression=true` reduz o download e acelera o pull. Exige Docker ou containerd recente no host que vai baixar; mantenha gzip se precisar de compatibilidade ampla.
+
+### 2.14 Compressão HTTP de assets estáticos (armadilha `.br`/`.gz` e `text/javascript`)
+Nunca apague arquivos pré-comprimidos (`.br`/`.gz`) assumindo "o servidor comprime dinamicamente" **sem validar os MIME types e testar um `.js` real**:
+- **Caso real (`stirling-pdf`):** o `application.properties` upstream listava `application/javascript` em `server.compression.mime-types`, **mas omitia `text/javascript`** — o `Content-Type` que o Jetty realmente envia para bundles `.js`. Ao apagar `.br`/`.gz`, o CI só testava `Content-Encoding: gzip` em `/` (`text/html`), deixando passar **todos os `.js` sem compressão** (`1,92 MB` vs `0,50 MB` no carregamento inicial — **3,8× mais bytes**!) e CSS sofrendo compressão `gzip` por requisição (2,6–3,1× mais lento que `.br` pré-comprimido).
+- **Regra de ouro (menor imagem + máxima velocidade):**
+  1. **Se o build gerar `.br` e `.gz`:** preserve **apenas `.br`** (Brotli zero-CPU, menor que gzip) e **remova os `.gz` duplicados** (no `stirling-pdf`, economizou **35,8 MiB**).
+  2. **Sempre inclua `text/javascript`** (além de `application/javascript`, `text/css`, `application/json`, `application/wasm`, `image/svg+xml`) na configuração de compressão dinâmica do servidor (`server.compression.mime-types`, `gzip_types` do Nginx ou middleware `compress/gzip` em Go) para cobrir clientes só-`gzip` e assets sem variante pré-comprimida.
+  3. **No servidor Go estático em `FROM scratch` (ex.: `pic-smaller`):** registre MIME types explícitos (`text/javascript`, `application/wasm`, etc.) **e** adicione compressão `gzip` com `Vary: Accept-Encoding` para não servir bundles JS/CSS/WASM crus.
+  4. **No CI:** extraia os paths reais `index-*.js` e `index-*.css` do `index.html` e valide `Content-Encoding: br` (com `Accept-Encoding: br, gzip`) **e** `Content-Encoding: gzip` (com `Accept-Encoding: gzip`).
 
 ### 2.10 Segredos
 - **Nunca** em `ARG`/`ENV`/`COPY` (ficam no histórico).
@@ -201,6 +220,12 @@ security_opt: [no-new-privileges:true]
 - Toda mudança no app ou na imagem com a **mesma tag**: incremente `tipi_version` para o Runtipi oferecer o Update e baixar a imagem nova. Sem isso, basta um `docker compose pull` manual.
 - Use tag de versão (`1.2.3`), nunca `latest`, alinhada entre `config.json`, `docker-compose.yml` e o workflow.
 
+### 3.8 Performance de inicialização (JVM, `mem_limit` e healthcheck)
+- **Heap inicial vs `mem_limit`:** imagens Java com `-XX:InitialRAMPercentage=2` escalam muito conforme o limite do container — com `mem_limit: 4g` o heap inicial cai para **~82 MB** (vs **~642 MB** sem limite num host de 32 GB), gerando mais ciclos de GC no boot do Spring Boot. Se o cold start ficar sensível, ajuste `JAVA_CUSTOM_OPTS` (ex.: `-XX:InitialRAMPercentage=10`).
+- **Warmup vs regime estável:** meça o primeiro request (`/api/v1/info/status`) separado dos subsequentes (`100 ms` frio vs `14–20 ms` quente na JVM) para não confundir JIT warmup com lentidão de rede ou asset.
+- **Caches AOT (Project Leyden):** ativar `STIRLING_AOT_ENABLE=true` acelera reinícios *subsequentes*, mas torna o *primeiro* boot mais pesado enquanto treina o cache em `/configs`.
+- **Healthcheck:** `interval: 30s` e `start_period: 120s` atrasam a transição para *healthy* no orquestrador mesmo após o app já responder HTTP `200`; use intervalos menores quando a sonda for barata.
+
 ---
 
 ## 4. Verificação obrigatória (CI)
@@ -210,13 +235,14 @@ Pipeline mínimo (ver `.github/workflows/docker-*.yml`). Rode o smoke test **com
 2. Build local `linux/amd64` com `load: true`.
 3. **Relatório de tamanho** no `$GITHUB_STEP_SUMMARY`.
 4. **Smoke tests de runtime**:
-   - ferramentas indesejadas ausentes (`! command -v git python3 systemctl ...`);
-   - arquivos essenciais presentes (certificados, cursores, locales);
+   - ferramentas e libs indesejadas ausentes (`! command -v git python3 systemctl curl ...`, `! find /usr/lib -name 'libavcodec.so*' -o -name 'libx265.so*' | grep -q .`, `! find /usr/lib -name 'libperl.so*' | grep -q .`);
+   - arquivos essenciais presentes (certificados, cursores, locales, `.br` quando aplicável);
    - HTTP/HTTPS respondem `200`; healthcheck retorna `0`;
+   - **compressão HTTP validada nos bundles reais** (`index-*.js` e `index-*.css` extraídos do `index.html`, testando `Accept-Encoding: br, gzip` → `br` e `Accept-Encoding: gzip` → `gzip`, nunca só `/`);
    - PID 1 com UID `65532` (ou não-root aplicável);
    - **`ZOMBIE_COUNT=0`** em toda imagem multiprocesso (`awk '$3=="Z"{c++} END{print c+0}' /proc/[0-9]*/stat` ou `ps -eo stat`);
    - `docker stop` < 8 s com exit code `0`;
-   - **teste funcional real** do endpoint principal (ex.: `/solve?url=...`).
+   - **teste funcional real** do endpoint principal e de qualquer binário substituído/compilado (ex.: `ocrmypdf --clean --deskew` para `unpaper` mínimo, `pg_isready` + conexão real ao Postgres sem `postgresql-client`/Perl).
    - **Cuidado com `set -euo pipefail` + `grep -q`:** nunca faça `cmd | grep -q` (ou `-iq`/`-qw`) sob `pipefail`, pois `grep -q` fecha o pipe cedo e gera `SIGPIPE` (exit `141`). Capture a saída em variável e teste com here-string (`OUT=$(cmd); grep -q "pat" <<< "$OUT"`).
 5. **Trivy** (`aquasecurity/trivy-action`) — `CRITICAL,HIGH`.
 6. Push multi-arch (`linux/amd64,linux/arm64`) com `provenance: mode=max` e `sbom: true`. Para Go/Rust, cross-compile com `$BUILDPLATFORM`; só use QEMU quando o estágio final precisar executar `apt-get` ou binários da arquitetura alvo.
@@ -351,8 +377,12 @@ ENTRYPOINT ["/app"]
 - Camoufox: https://github.com/daijro/camoufox
 
 **Exemplos neste repositório**
-- `packages/pic-smaller/Dockerfile` — static export + Go em `scratch`.
+- `packages/pic-smaller/Dockerfile` — static export + Go em `scratch` com compressão `gzip` para JS/CSS/WASM.
 - `packages/email-oauth2-proxy-ui/Dockerfile` — Go em `scratch`, cross-compile sem QEMU.
-- `packages/camoufox/Dockerfile` — Python slim multi-stage, strip, non-root.
+- `packages/camoufox/Dockerfile` — Python slim multi-stage, strip, non-root, `dbus-x11`.
+- `packages/zendriver/Dockerfile` — Python 3.15 + Chromium slim, `dbus-x11`, zero systemd/Adwaita.
+- `packages/spiral-pool/dashboard/Dockerfile` — Python 3.14 slim multi-stage, strip, zero `curl`/pip.
+- `packages/spiral-pool/stratum/Dockerfile` — Go cross-compile + binários C `pg_isready`/`psql` sem `48 MiB` de Perl.
 - `packages/brave/Dockerfile` — navegador + Selkies em `debian:trixie-slim`, supervisor Go.
-- `.github/workflows/docker-*.yml` — smoke tests, Trivy, SBOM, multi-arch.
+- `packages/stirling-pdf/Dockerfile` — Debian Trixie + `jlink` JRE 25 + `unpaper 7.0.0` estático mínimo (sem codecs FFmpeg) + `.br` pré-comprimidos e `text/javascript`.
+- `.github/workflows/docker-*.yml` — smoke tests, validação de compressão JS/CSS, Trivy, SBOM, multi-arch.

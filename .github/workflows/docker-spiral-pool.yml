@@ -111,6 +111,8 @@ jobs:
             test -x /usr/local/bin/stratum-entrypoint.sh
             envsubst --version | head -n 1
             pg_isready --version
+            psql --version
+            ! find /usr/lib -name "libperl.so*" | grep -q .
             openssl version
             supervisord --version
             echo "inet 10.0.0.2/24" | grep -oP "inet \K[0-9.]+" | grep -qx "10.0.0.2"
@@ -194,9 +196,12 @@ jobs:
           echo "### Spiral Pool Dashboard (${{ matrix.platform_cfg.platform }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Docker reported size: **${IMAGE_SIZE_MIB} MiB**" >> "$GITHUB_STEP_SUMMARY"
 
-          echo "=== Verify Python dependencies ==="
-          docker run --rm spiral-pool-dashboard:ci-test python -c \
-            "import flask, flask_socketio, flask_login, requests, werkzeug, gunicorn, yaml, bcrypt, psycopg2, pytz; print('deps ok')"
+          echo "=== Verify Python dependencies and absent curl/pip ==="
+          docker run --rm --entrypoint sh spiral-pool-dashboard:ci-test -c '
+            ! command -v curl &&
+            ! command -v pip &&
+            python -c "import flask, flask_socketio, flask_login, requests, werkzeug, gunicorn, yaml, bcrypt, psycopg2, pytz; print(\"deps ok\")"
+          '
 
           cleanup() {
             rc=$?

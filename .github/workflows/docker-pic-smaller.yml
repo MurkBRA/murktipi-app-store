@@ -117,6 +117,11 @@ jobs:
           grep -iq "content-type: application/wasm" <<< "$WASM_HDR"
           MJS_HDR=$(curl -fsS -I http://127.0.0.1:13000/codecs/imagequant/index.browser.mjs)
           grep -iq "content-type: text/javascript" <<< "$MJS_HDR"
+          MJS_GZ_HDR=$(curl -fsS -D - -o /dev/null -H "Accept-Encoding: gzip" http://127.0.0.1:13000/codecs/imagequant/index.browser.mjs)
+          grep -iq "^content-encoding:[[:space:]]*gzip" <<< "$MJS_GZ_HDR"
+          grep -iq "^vary:.*Accept-Encoding" <<< "$MJS_GZ_HDR"
+          WASM_GZ_HDR=$(curl -fsS -D - -o /dev/null -H "Accept-Encoding: gzip" http://127.0.0.1:13000/codecs/avif/wasm/avif-enc/avif_enc.wasm)
+          grep -iq "^content-encoding:[[:space:]]*gzip" <<< "$WASM_GZ_HDR"
           STATUS_404=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/does-not-exist-test)
           test "$STATUS_404" = "404"
           docker exec pic-smaller-smoke /pic-smaller-server -healthcheck
