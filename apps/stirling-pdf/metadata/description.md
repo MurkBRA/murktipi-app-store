@@ -4,10 +4,10 @@
 
 ## Features
 
-- **Complete PDF Toolbox:** Merge, split, compress, rotate, watermark, sign, redact, annotate, compare, validate PDF/UA, and convert PDFs to and from Office formats using JPDFium, PDFBox, veraPDF, Ghostscript `10.08.0`, QPDF `12.4.2`, Poppler, `unpaper`, and `pngquant`.
+- **Complete PDF Toolbox:** Merge, split, compress, rotate, watermark, sign, redact, annotate, compare, validate PDF/UA, and convert PDFs to and from Office formats using JPDFium, PDFBox, veraPDF, Ghostscript `10.08.0`, QPDF `12.4.2`, Poppler, minimal static `unpaper 7.0.0`, and `pngquant`.
 - **Full OCR Support:** Ships OCRmyPDF and Tesseract CLI with preinstalled `eng`, `deu`, `fra`, `por`, `chi_sim`, and `osd` language packs, plus support for dropping additional `.traineddata` files into `/usr/share/tessdata`.
 - **Authentication & Auto Form Detection:** Includes the full security stack (optional login, roles, API keys, SAML/OAuth2) and the ONNX Runtime engine for Auto Form Detection, downloading the verified model on demand into `/configs`.
-- **Clean Multi-Arch Image:** Built on Debian Trixie (`amd64`/`arm64`) with a custom `jlink` JRE 25, deduplicated fonts, precompressed Brotli/gzip static bundles (with `text/javascript` dynamic fallback), and minimal runtime dependencies.
+- **Clean Multi-Arch Image:** Built on Debian Trixie (`amd64`/`arm64`) with a custom `jlink` JRE 25, deduplicated fonts, precompressed Brotli (`.br`) static bundles (duplicate `.gz` removed; `text/javascript` dynamic fallback enabled), and a minimal static `unpaper` without FFmpeg video/audio codec bloat.
 
 ## Quick Start
 

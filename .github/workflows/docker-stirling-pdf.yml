@@ -96,8 +96,9 @@ jobs:
             ! test -e /opt/stirling/preinstalled-models/ffdetr.onnx
             test -L /usr/share/fonts/truetype/stirling
             test "$(find /app/classes/static -type f -name "*.br" | wc -l)" -gt 0
-            test "$(find /app/classes/static -type f -name "*.gz" | wc -l)" -gt 0
+            test "$(find /app/classes/static -type f -name "*.gz" | wc -l)" = "0"
             grep -q '^server\.compression\.mime-types=.*text/javascript' /app/classes/application.properties
+            ! find /usr/lib -name 'libavcodec.so*' -o -name 'libx265.so*' | grep -q .
             test "$(find /app/lib -name "jpdfium-natives-${{ matrix.jpdfium_arch }}-*.jar" | wc -l)" = "1"
             test "$(find /app/lib -name "jpdfium-natives-darwin-*.jar" -o -name "jpdfium-natives-windows-*.jar" -o -name "jpdfium-natives-${{ matrix.other_jpdfium_arch }}-*.jar" | wc -l)" = "0"
             test "$(find /app/lib -name "tesseract-*-linux-*.jar" -o -name "leptonica-*-linux-*.jar" | wc -l)" = "0"
@@ -215,6 +216,11 @@ jobs:
               print(f"OCR smoke test OK: {len(out)} bytes")
           PY
 
+          # Also verify custom minimal static unpaper via ocrmypdf --clean --deskew (eng+por)
+          docker exec stirling-pdf-smoke ocrmypdf --clean --deskew --force-ocr -l eng+por /tmp/smoke-in.pdf /tmp/smoke-clean.pdf
+          docker exec stirling-pdf-smoke python3 -c "import os; assert os.path.getsize('/tmp/smoke-clean.pdf') > 500"
+          echo "OCRmyPDF --clean --deskew (minimal unpaper) smoke test OK"
+
           CONFIG_OWNER=$(stat -c '%u:%g' "${TMP_BASE}/configs")
           echo "/configs bind mount owner: ${CONFIG_OWNER}"
           test "$CONFIG_OWNER" = "1000:1000"
@@ -230,7 +236,7 @@ jobs:
           EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' stirling-pdf-smoke)
           echo "Graceful stop elapsed=${STOP_ELAPSED}s exit_code=${EXIT_CODE}"
           echo "- Graceful SIGTERM stop: **${STOP_ELAPSED}s** (exit code **${EXIT_CODE}**)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- HTTP status, JS/CSS Brotli+gzip compression, font serving, and real OCR (eng+por) verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- HTTP status, JS/CSS Brotli+gzip compression, font serving, OCR (eng+por), and minimal unpaper --clean --deskew verified" >> "$GITHUB_STEP_SUMMARY"
           test "$EXIT_CODE" = "0" -o "$EXIT_CODE" = "143"
           test "$STOP_ELAPSED" -lt 15
 

@@ -14,18 +14,22 @@
 # Cleanups vs official stirlingtools/stirling-pdf:3.6.3 (666.7 MiB compressed):
 #   1. debian:trixie-slim base instead of ubuntu:noble + stirling-pdf-base
 #   2. Custom jlink JRE 25 (only required runtime modules, stripped, zip-6)
-#   3. Keeps precompressed .br/.gz static siblings so WebMvcConfig serves
-#      zero-CPU Brotli/gzip bundles directly, and adds text/javascript to
-#      server.compression.mime-types as a dynamic fallback
+#   3. Keeps precompressed .br (Brotli) static siblings for zero-CPU serving
+#      via WebMvcConfig, drops duplicate .gz siblings (~35.8 MiB), and adds
+#      text/javascript to server.compression.mime-types so gzip-only clients
+#      fall back cleanly to dynamic compression
 #   4. Single copy of bundled fonts at /app/classes/static/fonts symlinked into
 #      /usr/share/fonts/truetype/stirling (eliminates 4x font duplication and
 #      skips redundant apt font packages such as fonts-noto-extra/cjk/core)
-#   5. -PtesseractPlatforms=none (drops ~6.7 MiB duplicate JavaCPP Tesseract
+#   5. Builds unpaper 7.0.0 against a minimal static FFmpeg 7.1.6 (pbm/pgm/ppm/
+#      pam/png/bmp/tiff + image2 + file) into an ~860 KiB binary, eliminating
+#      66 Debian media/codec packages (~112.5 MiB) pulled by apt's unpaper
+#   6. -PtesseractPlatforms=none (drops ~6.7 MiB duplicate JavaCPP Tesseract
 #      natives since CLI tesseract + OCRmyPDF are installed)
-#   6. Does not pre-bake ffdetr.onnx (~25.5 MiB); FormDetectionModelManager keeps
+#   7. Does not pre-bake ffdetr.onnx (~25.5 MiB); FormDetectionModelManager keeps
 #      the ONNX engine ready and downloads the SHA-256-verified model on demand
 #      into the persistent /configs volume
-#   7. Exploded /app/classes + /app/lib layout, no curl in runtime (Python
+#   8. Exploded /app/classes + /app/lib layout, no curl in runtime (Python
 #      HEALTHCHECK), stripped ELF binaries/libs, docs/man/locales pruned
 # =============================================================================
 
@@ -115,8 +119,8 @@ RUN --mount=type=cache,id=stirling-pdf-npm-cache,target=/root/.npm,sharing=locke
 
 # =============================================================================
 # Stage 3: Extract exploded Spring Boot 4 layout, slim ONNX Runtime for
-# TARGETARCH, keep precompressed .br/.gz static assets, and add text/javascript
-# to server.compression.mime-types as dynamic compression fallback.
+# TARGETARCH, keep precompressed .br static assets (drop duplicate .gz
+# siblings), and add text/javascript to server.compression.mime-types.
 # =============================================================================
 FROM --platform=$BUILDPLATFORM gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4 AS jar-extract
 
@@ -156,25 +160,29 @@ RUN set -eux; \
         find /layers -maxdepth 4 >&2; \
         exit 1; \
     fi; \
-    # Keep precompressed .br/.gz siblings: upstream server.compression.mime-types
+    # Keep precompressed .br (Brotli) siblings and drop duplicate .gz siblings
+    # (~35.8 MiB). Modern browsers get zero-CPU Brotli via
+    # PreferredEncodingResourceResolver. Upstream server.compression.mime-types
     # lists application/javascript but omits text/javascript (the Content-Type
-    # Jetty sends for .js bundles). Precompressed siblings avoid sending raw JS
-    # and eliminate per-request CPU compression via PreferredEncodingResourceResolver.
+    # Jetty sends for .js bundles), so we add text/javascript to ensure gzip-only
+    # clients still receive dynamically compressed JS responses.
     grep -q '^server\.compression\.mime-types=' /out/app/classes/application.properties; \
     if ! grep -q '^server\.compression\.mime-types=.*text/javascript' /out/app/classes/application.properties; then \
         sed -i 's/^\(server\.compression\.mime-types=.*application\/javascript\)/\1,text\/javascript/' /out/app/classes/application.properties; \
     fi; \
     grep -q '^server\.compression\.mime-types=.*text/javascript' /out/app/classes/application.properties; \
+    BEFORE_STATIC="$(du -sm /out/app/classes/static | cut -f1)"; \
+    find /out/app/classes/static -type f -name '*.gz' -delete; \
     BR_COUNT="$(find /out/app/classes/static -type f -name '*.br' | wc -l)"; \
     GZ_COUNT="$(find /out/app/classes/static -type f -name '*.gz' | wc -l)"; \
-    STATIC_MB="$(du -sm /out/app/classes/static | cut -f1)"; \
-    echo "Kept precompressed static siblings: ${BR_COUNT} .br, ${GZ_COUNT} .gz (${STATIC_MB}MB total static)"; \
+    AFTER_STATIC="$(du -sm /out/app/classes/static | cut -f1)"; \
+    echo "Static assets: ${BEFORE_STATIC}MB -> ${AFTER_STATIC}MB (kept ${BR_COUNT} .br, ${GZ_COUNT} .gz)"; \
     test -f /out/app/classes/application.properties; \
     test -f /out/app/classes/stirling/software/SPDF/SPDFApplication.class; \
     test -d /out/app/classes/static/fonts; \
     test "$(find /out/app/classes/static/fonts -maxdepth 1 -name '*.ttf' | wc -l)" -gt 20; \
     test "${BR_COUNT}" -gt 0; \
-    test "${GZ_COUNT}" -gt 0; \
+    test "${GZ_COUNT}" -eq 0; \
     test "$(find /out/app/lib -name '*.jar' | wc -l)" -gt 100; \
     chmod -R a+rX /out/app
 
@@ -254,7 +262,71 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     cmake --install build --strip
 
 # =============================================================================
-# Stage 7: Build Python 3.13 OCRmyPDF venv linked to Debian Trixie libxml2
+# Stage 7: Build unpaper 7.0.0 linked to a minimal static FFmpeg 7.1.6
+# Avoids Debian's unpaper package pulling 66 video/audio codec packages (~112.5 MiB).
+# =============================================================================
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS unpaper-build
+
+ARG TARGETPLATFORM
+ARG FFMPEG_VERSION=7.1.6
+ARG UNPAPER_VERSION=7.0.0
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/tmp/unpaper-build,id=stirling-unpaper-build-${TARGETPLATFORM:-local} \
+    set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        binutils build-essential ca-certificates curl pkg-config xz-utils zlib1g-dev; \
+    rm -rf /var/lib/apt/lists/*; \
+    cd /tmp/unpaper-build; \
+    rm -rf ffmpeg-* unpaper-*; \
+    mkdir -p "ffmpeg-${FFMPEG_VERSION}" "unpaper-${UNPAPER_VERSION}"; \
+    curl -fsSL --max-time 300 --retry 3 --retry-delay 5 \
+        "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+        | tar xJ -C "ffmpeg-${FFMPEG_VERSION}" --strip-components=1; \
+    cd "ffmpeg-${FFMPEG_VERSION}"; \
+    ./configure \
+        --prefix=/opt/ffmpeg-min \
+        --enable-static \
+        --disable-shared \
+        --disable-programs \
+        --disable-doc \
+        --disable-network \
+        --disable-avdevice \
+        --disable-avfilter \
+        --disable-swscale \
+        --disable-swresample \
+        --disable-postproc \
+        --disable-autodetect \
+        --disable-everything \
+        --disable-asm \
+        --enable-zlib \
+        --enable-protocol=file \
+        --enable-demuxer=image2,image_png_pipe,image_bmp_pipe,image_tiff_pipe,image_pbm_pipe,image_pgm_pipe,image_ppm_pipe,image_pam_pipe \
+        --enable-muxer=image2 \
+        --enable-decoder=png,bmp,tiff,pbm,pgm,ppm,pam \
+        --enable-encoder=pbm,pgm,ppm \
+        --enable-small \
+        --extra-cflags="-O2 -fPIC"; \
+    make -j"$(nproc)" install; \
+    cd /tmp/unpaper-build; \
+    curl -fsSL --max-time 300 --retry 3 --retry-delay 5 \
+        "https://github.com/unpaper/unpaper/archive/refs/tags/unpaper-${UNPAPER_VERSION}.tar.gz" \
+        | tar xz -C "unpaper-${UNPAPER_VERSION}" --strip-components=1; \
+    cd "unpaper-${UNPAPER_VERSION}"; \
+    printf '#pragma once\n#define VERSION_STR "%s"\n' "${UNPAPER_VERSION}" > version.h; \
+    export PKG_CONFIG_PATH=/opt/ffmpeg-min/lib/pkgconfig; \
+    gcc -O2 -std=c11 -D_POSIX_C_SOURCE=200809L -I. \
+        $(pkg-config --cflags libavformat libavcodec libavutil) \
+        file.c imageprocess.c parse.c tools.c unpaper.c \
+        -o /usr/local/bin/unpaper \
+        $(pkg-config --libs --static libavformat libavcodec libavutil) -lm; \
+    strip --strip-unneeded /usr/local/bin/unpaper; \
+    ls -lh /usr/local/bin/unpaper; \
+    /usr/local/bin/unpaper --version
+
+# =============================================================================
+# Stage 8: Build Python 3.13 OCRmyPDF venv linked to Debian Trixie libxml2
 # =============================================================================
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS python-venv-build
 
@@ -288,8 +360,9 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
     find /opt/venv -name '*.so*' -type f -exec strip --strip-unneeded {} + 2>/dev/null || true
 
 # =============================================================================
-# Stage 8: Minimal Complete Debian Trixie Runtime (zero duplicate fonts/static,
-# zero curl, zero build tools, zero bundled ffdetr.onnx, custom jlink JRE 25)
+# Stage 9: Minimal Complete Debian Trixie Runtime (zero duplicate fonts/.gz,
+# zero curl, zero build tools, zero ffmpeg/codec bloat, zero bundled ffdetr.onnx,
+# custom jlink JRE 25, minimal static unpaper 7.0.0)
 # =============================================================================
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
@@ -352,7 +425,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         tesseract-ocr-por \
         tini \
         tzdata \
-        unpaper \
         util-linux \
         zlib1g; \
     apt-get autoremove --purge -y || true; \
@@ -433,6 +505,7 @@ WORKDIR /app
 
 COPY --link --from=jre-build /opt/jre /opt/jre
 COPY --link --from=qpdf-build /usr/local/bin/qpdf /usr/bin/qpdf
+COPY --link --from=unpaper-build /usr/local/bin/unpaper /usr/bin/unpaper
 COPY --link --from=gs-build /usr/local/bin/gs /usr/local/bin/gs
 COPY --link --from=gs-build /usr/local/share/ghostscript /usr/local/share/ghostscript
 COPY --link --from=python-venv-build /opt/venv /opt/venv
@@ -495,8 +568,9 @@ RUN set -eux; \
     ! command -v curl; \
     ! test -e /opt/stirling/preinstalled-models/ffdetr.onnx; \
     test "$(find /app/classes/static -type f -name '*.br' | wc -l)" -gt 0; \
-    test "$(find /app/classes/static -type f -name '*.gz' | wc -l)" -gt 0; \
+    test "$(find /app/classes/static -type f -name '*.gz' | wc -l)" = "0"; \
     grep -q '^server\.compression\.mime-types=.*text/javascript' /app/classes/application.properties; \
+    ! find /usr/lib -name 'libavcodec.so*' -o -name 'libx265.so*' | grep -q .; \
     test "$(find /app/lib -name 'tesseract-*-linux-*.jar' -o -name 'leptonica-*-linux-*.jar' | wc -l)" = "0"; \
     test "$(find /app/lib -name 'common-*-plain.jar' | wc -l)" = "1"; \
     test "$(find /app/lib -name 'proprietary-*-plain.jar' | wc -l)" = "1"; \
