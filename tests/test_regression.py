@@ -2302,9 +2302,10 @@ def test_reg_067_arr_mcp_official_image_env_guards_and_healthcheck(repo_root, ge
 def test_reg_068_stirling_pdf_complete_slim_image_and_deduplication(repo_root, get_app_config, get_app_compose):
     """[REG-068] Stirling-PDF must keep full :proprietary features (login/security, Ghostscript,
     QPDF, Poppler, Tesseract OCR eng/deu/fra/por/chi_sim/osd, OCRmyPDF, ONNX engine) on a slim
-    debian:trixie-slim + custom jlink JRE 25 image while eliminating .gz/.br static duplicates,
-    4x font duplication (single symlink /usr/share/fonts/truetype/stirling), duplicate JavaCPP
-    Tesseract natives (-PtesseractPlatforms=none), pre-baked ffdetr.onnx, and curl."""
+    debian:trixie-slim + custom jlink JRE 25 image while eliminating 4x font duplication (single
+    symlink /usr/share/fonts/truetype/stirling), duplicate JavaCPP Tesseract natives
+    (-PtesseractPlatforms=none), pre-baked ffdetr.onnx, and curl. Precompressed .br/.gz static
+    assets are intentionally kept (see REG-069)."""
     cfg = get_app_config("stirling-pdf")
     compose = get_app_compose("stirling-pdf")
 
@@ -2329,7 +2330,6 @@ def test_reg_068_stirling_pdf_complete_slim_image_and_deduplication(repo_root, g
     assert "DISABLE_ADDITIONAL_FEATURES=false" in df_text
     assert "-PtesseractPlatforms=none" in df_text
     assert "-PbundleOnnxRuntime=true" in df_text
-    assert "find /out/app/classes/static -type f \\( -name '*.gz' -o -name '*.br' \\) -delete" in df_text
     assert "ln -s /app/classes/static/fonts /usr/share/fonts/truetype/stirling" in df_text
     assert "java.compiler" in df_text
     assert "for d in /layers/dependencies /layers/snapshot-dependencies /layers/application; do" in df_text
@@ -2338,6 +2338,32 @@ def test_reg_068_stirling_pdf_complete_slim_image_and_deduplication(repo_root, g
     assert "fonts-noto-cjk" not in df_text.split("apt-get install")[1].split(";")[0]
     assert "ffdetr.onnx" in df_text and "huggingface.co" not in df_text
     assert (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").exists()
+
+
+def test_reg_069_stirling_pdf_preserves_precompressed_static_assets_and_text_javascript_mime(repo_root):
+    """[REG-069] Upstream Stirling-PDF lists application/javascript (not text/javascript) in
+    server.compression.mime-types, while Jetty serves .js bundles as text/javascript. Deleting
+    precompressed .br/.gz static siblings caused all JS bundles to be served uncompressed and
+    CSS bundles to incur per-request dynamic gzip CPU overhead. The image must preserve .br/.gz
+    siblings, add text/javascript to server.compression.mime-types as fallback, and verify
+    Brotli/gzip Content-Encoding on primary JS and CSS bundles in CI."""
+    df_text = (repo_root / "packages" / "stirling-pdf" / "Dockerfile").read_text(encoding="utf-8")
+    assert "-name '*.gz' -o -name '*.br' \\) -delete" not in df_text
+    assert "find /out/app/classes/static -type f -name '*.br' | wc -l" in df_text
+    assert "find /out/app/classes/static -type f -name '*.gz' | wc -l" in df_text
+    assert "find /app/classes/static -type f -name '*.br' | wc -l" in df_text
+    assert "find /app/classes/static -type f -name '*.gz' | wc -l" in df_text
+    assert "text/javascript" in df_text
+    assert "server\\.compression\\.mime-types=.*text/javascript" in df_text
+
+    wf_text = (repo_root / ".github" / "workflows" / "docker-stirling-pdf.yml").read_text(encoding="utf-8")
+    assert 'wc -l)" = "0"' not in wf_text.split("jpdfium-natives")[0]
+    assert "find /app/classes/static -type f -name \"*.br\" | wc -l" in wf_text
+    assert "find /app/classes/static -type f -name \"*.gz\" | wc -l" in wf_text
+    assert "server\\.compression\\.mime-types=.*text/javascript" in wf_text
+    assert "JS_ASSET=" in wf_text and "CSS_ASSET=" in wf_text
+    assert "br, gzip:br" in wf_text and "gzip:gzip" in wf_text
+    assert "content-encoding:[[:space:]]*${EXPECTED}" in wf_text
 
 
 
