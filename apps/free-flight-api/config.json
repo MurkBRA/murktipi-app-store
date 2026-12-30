@@ -5,11 +5,11 @@
   "port": 8095,
   "available": true,
   "categories": ["utilities", "network", "automation", "ai"],
-  "description": "Free, self-hosted live flight tracking API running the official multi-arch ghcr.io/ethos6/free-flight-api:1.0.0 image (AMD64/ARM64). Merges volunteer ADS-B networks (adsb.lol, airplanes.live, adsb.fi) with optional OpenSky global snapshots, grid caching, request coalescing, pacing, and 429/5xx circuit breakers. Includes a live Leaflet web map, SSE streaming, route/photo enrichment, OpenSky and ADSBExchange v2 drop-in endpoints (such as /v2/point/{lat}/{lon}/{nm} for RadarMASH and tar1090-style clients), and an MCP server.",
+  "description": "Free, self-hosted live flight tracking API running the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.1 image (AMD64/ARM64), built on top of Ethos6/free-flight-api v1.0.0. Adds FlyItalyADSB (X-Api-Key + km conversion, 30 req/min pacing), AvioADSB (anonymous fallback capped at 90 req/day or primary with API key), optional AIRPLANES_LIVE_API_KEY support, and a round_robin query mode alongside merge and fast modes with circuit breakers on 429/5xx errors. Includes a live Leaflet web map, OpenSky global snapshots, SSE streaming, OpenSky/ADSBExchange v2 drop-in endpoints (/v2/point/{lat}/{lon}/{nm} for RadarMASH), and an MCP server.",
   "short_desc": "Self-hosted multi-source ADS-B flight tracking API and proxy",
   "author": "Ethos6",
-  "tipi_version": 1,
-  "version": "1.0.0",
+  "tipi_version": 2,
+  "version": "1.0.1",
   "source": "https://github.com/Ethos6/free-flight-api",
   "website": "https://github.com/Ethos6/free-flight-api",
   "exposable": true,
@@ -18,11 +18,45 @@
   "form_fields": [
     {
       "type": "text",
+      "label": "FREEFLIGHT_QUERY_MODE",
+      "hint": "Provider selection mode for regional /v2/point and /v1/flights/nearby queries: round_robin rotates one provider per refresh, merge queries all primaries in parallel, fast uses priority order. Default: round_robin.",
+      "env_variable": "FREEFLIGHT_QUERY_MODE",
+      "default": "round_robin",
+      "required": false,
+      "options": [
+        { "label": "round_robin (Default)", "value": "round_robin" },
+        { "label": "merge", "value": "merge" },
+        { "label": "fast", "value": "fast" }
+      ]
+    },
+    {
+      "type": "text",
       "label": "FREEFLIGHT_PROVIDERS",
-      "hint": "Comma-separated community ADS-B networks to merge in priority order. Default: adsb.lol,airplanes.live,adsb.fi.",
-      "placeholder": "adsb.lol,airplanes.live,adsb.fi",
+      "hint": "Comma-separated community ADS-B networks in priority order. Default: adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live.",
+      "placeholder": "adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live",
       "env_variable": "FREEFLIGHT_PROVIDERS",
-      "default": "adsb.lol,airplanes.live,adsb.fi",
+      "default": "adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "FLYITALYADSB_API_KEY",
+      "hint": "Optional FlyItalyADSB API key sent via X-Api-Key (free tier allows 30 req/min and 300k/month). Leave unset to keep FlyItalyADSB disabled.",
+      "env_variable": "FLYITALYADSB_API_KEY",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "AVIOADSB_API_KEY",
+      "hint": "Optional AvioADSB contributor API key. Without a key, AvioADSB stays fallback-only capped at 90 req/24h.",
+      "env_variable": "AVIOADSB_API_KEY",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "AIRPLANES_LIVE_API_KEY",
+      "hint": "Optional airplanes.live API key (feeder or paid plan). Leave unset to keep airplanes.live disabled and avoid HTTP 403.",
+      "env_variable": "AIRPLANES_LIVE_API_KEY",
       "required": false
     },
     {

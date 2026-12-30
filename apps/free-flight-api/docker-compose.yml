@@ -3,7 +3,7 @@ x-runtipi:
 
 services:
   free-flight-api:
-    image: ghcr.io/ethos6/free-flight-api:1.0.0
+    image: ghcr.io/murkbra/free-flight-api:1.0.1
     container_name: "${CONTAINER_NAME:-free-flight-api}"
     restart: unless-stopped
     security_opt:
@@ -13,7 +13,11 @@ services:
     environment:
       - TZ=${TZ}
       - PORT=8000
-      - FREEFLIGHT_PROVIDERS=${FREEFLIGHT_PROVIDERS:-adsb.lol,airplanes.live,adsb.fi}
+      - FREEFLIGHT_QUERY_MODE=${FREEFLIGHT_QUERY_MODE:-round_robin}
+      - FREEFLIGHT_PROVIDERS=${FREEFLIGHT_PROVIDERS:-adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live}
+      - FLYITALYADSB_API_KEY=${FLYITALYADSB_API_KEY:-}
+      - AVIOADSB_API_KEY=${AVIOADSB_API_KEY:-}
+      - AIRPLANES_LIVE_API_KEY=${AIRPLANES_LIVE_API_KEY:-}
       - FREEFLIGHT_OPENSKY=${FREEFLIGHT_OPENSKY:-true}
       - FREEFLIGHT_OPENSKY_CLIENT_ID=${FREEFLIGHT_OPENSKY_CLIENT_ID:-}
       - FREEFLIGHT_OPENSKY_CLIENT_SECRET=${FREEFLIGHT_OPENSKY_CLIENT_SECRET:-}

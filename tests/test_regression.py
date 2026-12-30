@@ -69,7 +69,7 @@ Tracker:
 - REG-065: All Selkies-bundled custom packages must pin Selkies >= 2.3.1, install VA-API/Vulkan/NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, handle /dev/dri supplementary groups, and use package-specific supervisor identifiers
 - REG-066: CI workflows must avoid SIGPIPE from `| grep -q/-iq/-qw` under `set -euo pipefail`, test every Go package in `ci.yml`, set `STOPSIGNAL SIGTERM` on every custom Dockerfile, enforce `MEM_LIMIT`/`SHM_SIZE` on browser composes, harden Zendriver token comparison/CI/Dependabot
 - REG-067: arr-mcp must use official pinned multi-arch ghcr.io/bardesss/arr-mcp:2.11.2 (no 'v' prefix, no custom package/workflow), expose port 6060 -> 6060 with exposable=true, persist /config, apply no-new-privileges:true, guard PUID/PGID/LOG_LEVEL with ${VAR:-default}, and probe 127.0.0.1:6060/healthz
-- REG-074: free-flight-api must use official pinned multi-arch ghcr.io/ethos6/free-flight-api:1.0.0 (no 'v' prefix, no custom package/workflow), expose port 8095 -> 8000 (avoiding Defguard 8000 and LibreSpeed 8084), mask secret/API key fields, guard FREEFLIGHT_* vars with defaults/pass-through, and probe 127.0.0.1:8000/health
+- REG-074: free-flight-api must pin extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.1 built on digest-pinned Ethos6/free-flight-api:1.0.0 with FlyItalyADSB (X-Api-Key + km), AvioADSB (90/day anonymous fallback), optional airplanes.live key, round_robin mode, STOPSIGNAL SIGTERM + exec uvicorn, masked keys, port 8095 -> 8000, and /health probe
 """
 
 import re
@@ -949,7 +949,7 @@ def test_reg_037_inter_container_communication_uses_container_name_and_port(app_
 def test_reg_038_prioritize_official_upstream_images(repo_root, app_ids, get_app_compose):
     """[REG-038] Prioritize existing official upstream images; custom packages/ or ghcr.io/murkbra
     builds are restricted to apps with no official upstream image or explicit slim custom builds."""
-    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "mobility-print", "pic-smaller", "seleniumbase", "spiral-pool", "stirling-pdf", "termix", "zendriver"}
+    custom_image_exceptions = {"brave", "camoufox", "email-oauth2-proxy-ui", "free-flight-api", "mobility-print", "pic-smaller", "seleniumbase", "spiral-pool", "stirling-pdf", "termix", "zendriver"}
 
     for app_id in app_ids:
         compose = get_app_compose(app_id)
@@ -2460,12 +2460,15 @@ def test_reg_073_pic_smaller_compresses_js_css_wasm_with_vary_accept_encoding(re
     assert "vary:.*Accept-Encoding" in wf_text
 
 
-def test_reg_074_free_flight_api_official_image_ports_secrets_and_healthcheck(repo_root, get_app_config, get_app_compose):
-    """[REG-074] free-flight-api must pin the official multi-arch ghcr.io/ethos6/free-flight-api:1.0.0
-    image (no 'v' prefix, no custom packages/ or workflow), map ${APP_PORT}:8000 on port 8095
-    (avoiding Defguard port 8000 and LibreSpeed port 8084), mask secret/key fields, set
-    no-new-privileges:true, guard FREEFLIGHT_* env vars with defaults or empty pass-through,
+def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_root, get_app_config, get_app_compose):
+    """[REG-074] free-flight-api must pin the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.1
+    image built on top of digest-pinned ghcr.io/ethos6/free-flight-api:1.0.0, expose port 8095 -> 8000
+    (avoiding Defguard port 8000 and LibreSpeed port 8084), add FlyItalyADSB (X-Api-Key + nm->km),
+    AvioADSB (anonymous fallback capped at 90 req/24h), optional AIRPLANES_LIVE_API_KEY, default to
+    round_robin query mode, mask all secret/key fields, use STOPSIGNAL SIGTERM + exec uvicorn,
     and probe http://127.0.0.1:8000/health."""
+    import yaml
+
     cfg = get_app_config("free-flight-api")
     compose = get_app_compose("free-flight-api")
 
@@ -2473,16 +2476,24 @@ def test_reg_074_free_flight_api_official_image_ports_secrets_and_healthcheck(re
     assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-074] Expected X.Y.Z tag (no 'v' prefix), got '{version}'"
     assert cfg.get("port") == 8095
     assert cfg.get("exposable") is True
+    assert cfg.get("tipi_version") >= 2
 
     fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
-    assert fields["FREEFLIGHT_OPENSKY_CLIENT_SECRET"]["type"] == "password"
-    assert fields["FREEFLIGHT_API_KEYS"]["type"] == "password"
+    for key_var in (
+        "FLYITALYADSB_API_KEY",
+        "AVIOADSB_API_KEY",
+        "AIRPLANES_LIVE_API_KEY",
+        "FREEFLIGHT_OPENSKY_CLIENT_SECRET",
+        "FREEFLIGHT_API_KEYS",
+    ):
+        assert fields[key_var]["type"] == "password"
+    assert fields["FREEFLIGHT_QUERY_MODE"]["default"] == "round_robin"
     assert fields["FREEFLIGHT_CACHE_TTL"]["default"] == 5
 
     services = compose["services"]
     assert list(services.keys()) == ["free-flight-api"]
     svc = services["free-flight-api"]
-    assert svc["image"] == f"ghcr.io/ethos6/free-flight-api:{version}"
+    assert svc["image"] == f"ghcr.io/murkbra/free-flight-api:{version}"
     assert svc["security_opt"] == ["no-new-privileges:true"]
     assert "privileged" not in svc and "network_mode" not in svc
     assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:8000"]
@@ -2490,8 +2501,17 @@ def test_reg_074_free_flight_api_official_image_ports_secrets_and_healthcheck(re
 
     hc_cmd = " ".join(svc.get("healthcheck", {}).get("test", []))
     assert "http://127.0.0.1:8000/health" in hc_cmd
-    assert not (repo_root / "packages" / "free-flight-api").exists()
-    assert not (repo_root / ".github" / "workflows" / "docker-free-flight-api.yml").exists()
+
+    df_text = (repo_root / "packages" / "free-flight-api" / "Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/ethos6/free-flight-api:1.0.0@sha256:" in df_text
+    assert "STOPSIGNAL SIGTERM" in df_text
+    assert "exec uvicorn" in df_text
+    wf_text = (repo_root / ".github" / "workflows" / "docker-free-flight-api.yml").read_text(encoding="utf-8")
+    assert "aquasecurity/trivy-action@" in wf_text
+    assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text
+    dep_data = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker_dirs = {u.get("directory") for u in dep_data.get("updates", []) if u.get("package-ecosystem") == "docker"}
+    assert "/packages/free-flight-api" in docker_dirs
 
 
 
