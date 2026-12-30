@@ -1,0 +1,128 @@
+{
+  "$schema": "https://raw.githubusercontent.com/runtipi/runtipi-docs/main/src/content/docs/reference/app-config.schema.json",
+  "id": "free-flight-api",
+  "name": "FreeFlight API",
+  "port": 8095,
+  "available": true,
+  "categories": ["utilities", "network", "automation", "ai"],
+  "description": "Free, self-hosted live flight tracking API running the official multi-arch ghcr.io/ethos6/free-flight-api:1.0.0 image (AMD64/ARM64). Merges volunteer ADS-B networks (adsb.lol, airplanes.live, adsb.fi) with optional OpenSky global snapshots, grid caching, request coalescing, pacing, and 429/5xx circuit breakers. Includes a live Leaflet web map, SSE streaming, route/photo enrichment, OpenSky and ADSBExchange v2 drop-in endpoints (such as /v2/point/{lat}/{lon}/{nm} for RadarMASH and tar1090-style clients), and an MCP server.",
+  "short_desc": "Self-hosted multi-source ADS-B flight tracking API and proxy",
+  "author": "Ethos6",
+  "tipi_version": 1,
+  "version": "1.0.0",
+  "source": "https://github.com/Ethos6/free-flight-api",
+  "website": "https://github.com/Ethos6/free-flight-api",
+  "exposable": true,
+  "dynamic_config": true,
+  "supported_architectures": ["amd64", "arm64"],
+  "form_fields": [
+    {
+      "type": "text",
+      "label": "FREEFLIGHT_PROVIDERS",
+      "hint": "Comma-separated community ADS-B networks to merge in priority order. Default: adsb.lol,airplanes.live,adsb.fi.",
+      "placeholder": "adsb.lol,airplanes.live,adsb.fi",
+      "env_variable": "FREEFLIGHT_PROVIDERS",
+      "default": "adsb.lol,airplanes.live,adsb.fi",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FREEFLIGHT_OPENSKY",
+      "hint": "Enable OpenSky Network for the global /v1/flights/world snapshot and large-area queries. Default: true.",
+      "env_variable": "FREEFLIGHT_OPENSKY",
+      "default": "true",
+      "required": false,
+      "options": [
+        { "label": "true (Default)", "value": "true" },
+        { "label": "false", "value": "false" }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "FREEFLIGHT_OPENSKY_CLIENT_ID",
+      "hint": "Optional OpenSky API client ID for higher world snapshot refresh frequency (90s instead of 900s).",
+      "env_variable": "FREEFLIGHT_OPENSKY_CLIENT_ID",
+      "required": false
+    },
+    {
+      "type": "password",
+      "label": "FREEFLIGHT_OPENSKY_CLIENT_SECRET",
+      "hint": "Optional OpenSky API client secret paired with FREEFLIGHT_OPENSKY_CLIENT_ID.",
+      "env_variable": "FREEFLIGHT_OPENSKY_CLIENT_SECRET",
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_CACHE_TTL",
+      "hint": "Seconds to share cached regional ADS-B responses across clients. Default: 5.",
+      "placeholder": "5",
+      "env_variable": "FREEFLIGHT_CACHE_TTL",
+      "default": 5,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_WORLD_TTL",
+      "hint": "Optional OpenSky world snapshot refresh interval in seconds. Defaults automatically to 900 anonymous or 90 with credentials.",
+      "env_variable": "FREEFLIGHT_WORLD_TTL",
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_TIMEOUT",
+      "hint": "Upstream HTTP request timeout in seconds per ADS-B provider. Default: 6.",
+      "placeholder": "6",
+      "env_variable": "FREEFLIGHT_TIMEOUT",
+      "default": 6,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FREEFLIGHT_PHOTOS",
+      "hint": "Fetch aircraft photos from planespotters.net for /v1/track lookups and the live map. Default: true.",
+      "env_variable": "FREEFLIGHT_PHOTOS",
+      "default": "true",
+      "required": false,
+      "options": [
+        { "label": "true (Default)", "value": "true" },
+        { "label": "false", "value": "false" }
+      ]
+    },
+    {
+      "type": "password",
+      "label": "FREEFLIGHT_API_KEYS",
+      "hint": "Optional comma-separated API keys to protect endpoints when exposing the service publicly. Leave unset for open LAN access.",
+      "env_variable": "FREEFLIGHT_API_KEYS",
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_RATE_LIMIT",
+      "hint": "Per-key or per-IP request limit per minute. Set 0 for unlimited. Default: 0.",
+      "placeholder": "0",
+      "env_variable": "FREEFLIGHT_RATE_LIMIT",
+      "default": 0,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FREEFLIGHT_CORS_ORIGINS",
+      "hint": "Comma-separated allowed CORS origins. Default: *.",
+      "placeholder": "*",
+      "env_variable": "FREEFLIGHT_CORS_ORIGINS",
+      "default": "*",
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "container_name",
+      "hint": "Custom Docker container name. Default: free-flight-api (if left unset, falls back to free-flight-api).",
+      "placeholder": "free-flight-api",
+      "regex": "^[a-zA-Z0-9][a-zA-Z0-9_.-]+$",
+      "pattern_error": "Must start with a letter or number and contain at least 2 characters (letters, numbers, '.', '_' or '-').",
+      "env_variable": "CONTAINER_NAME",
+      "default": "free-flight-api",
+      "required": false
+    }
+  ]
+}

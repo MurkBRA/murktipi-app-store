@@ -187,6 +187,13 @@ Plataforma completa self-hosted de edição, conversão, OCR e automação de PD
 - **Completa sem Gordura (`amd64`/`arm64`):** Mantém 100% dos recursos padrão (`:proprietary` com login/roles/SAML/OAuth2, Ghostscript `10.08.0`, QPDF `12.4.2`, Poppler, `unpaper 7.0.0` estático mínimo sem codecs FFmpeg, `pngquant`, Tesseract OCR `eng`/`deu`/`fra`/`por`/`chi_sim`/`osd`, OCRmyPDF, JPDFium, office-convert, veraPDF e motor ONNX para Auto Form Detection com download sob demanda em `/configs`), preservando `.br` (Brotli) pré-comprimido (removendo `.gz` duplicados com fallback `text/javascript` dinâmico), eliminando a 4ª cópia das fontes (symlink único), pacotes `fonts-noto-extra`/`cjk`/`core` redundantes, 66 pacotes de mídia/áudio do `unpaper`, nativos duplicados JavaCPP Tesseract e `curl`.
 - **Persistência & Limites:** Monta `configs`, `logs`, `customFiles`, `pipeline`, `storage` e `tessdata` em `${APP_DATA_DIR}/data/*`, define `mem_limit`/`memswap_limit` (`MEM_LIMIT`, padrão `4g`) para o dimensionamento dinâmico da JVM e usa healthcheck nativo em Python (`/api/v1/info/status`).
 
+### 26. ✈️ [FreeFlight API](apps/free-flight-api)
+API self-hosted e gratuita de rastreamento de voos ao vivo (**FreeFlight API** `ghcr.io/ethos6/free-flight-api:1.0.0`, imagem oficial multi-arch `amd64`/`arm64`) na porta padrão `8095` (`${APP_PORT}:8000`).
+
+- **Agregação Multi-Rede & Failover:** Mescla `adsb.lol`, `airplanes.live` e `adsb.fi` (deduplicando por ICAO hex), aplica pacing por provedor, cache em grade (`FREEFLIGHT_CACHE_TTL`, padrão `5s`) e circuit breakers em `429`/`5xx`, além de snapshot global opcional via OpenSky (`FREEFLIGHT_OPENSKY`).
+- **Compatibilidade Drop-In:** Expõe `/v2/point/{lat}/{lon}/{nm}` (ADSBExchange v2 / `adsb.lol` — pronto para **RadarMASH** e clientes estilo `tar1090`), `/api/states/all` (OpenSky), mapa Leaflet ao vivo em `/`, streaming SSE e servidor MCP.
+- **Hardening & Healthcheck:** Executa com `no-new-privileges:true`, usuário não-root UID `10001`, credenciais/chaves opcionais mascaradas (`FREEFLIGHT_OPENSKY_CLIENT_SECRET`, `FREEFLIGHT_API_KEYS`) e healthcheck em `http://127.0.0.1:8000/health`.
+
 ---
 
 ## 🧪 Política de Testes & Anti-Regressão
@@ -239,7 +246,8 @@ Este repositório possui uma suíte rigorosa de testes automatizados e uma polí
 - `tests/test_cloakbrowser.py`: Testes específicos do CloakBrowser (imagem oficial `cloakhq/cloakbrowser:0.8.1`, mapeamento `9227 -> 9222`, `CLOAKBROWSER_LICENSE_KEY` obrigatória e mascarada, `CLOAKBROWSER_RELEASE_CHANNEL`, `CLOAKSERVE_IDLE_TIMEOUT`, volumes de perfis e cache, healthcheck em `GET /` e `logo.jpg`).
 - `tests/test_arr_mcp.py`: Testes específicos do arr-mcp (imagem oficial `ghcr.io/bardesss/arr-mcp:2.11.2`, porta `6060 -> 6060` com `exposable: true`, persistência `/config`, `no-new-privileges:true`, guardas `${VAR:-default}` para `PUID`/`PGID`/`LOG_LEVEL`, healthcheck `127.0.0.1:6060/healthz` e `logo.jpg`).
 - `tests/test_stirling_pdf.py`: Testes específicos do Stirling-PDF (`ghcr.io/murkbra/stirling-pdf:3.6.3` em Debian Trixie + `jlink` JRE 25, porta `8082 -> 8080`, deduplicação de fontes, `.br` preservado sem `.gz` duplicados e `text/javascript`, `unpaper` estático mínimo sem `libavcodec61`, `-PtesseractPlatforms=none`, ONNX engine com `ffdetr.onnx` sob demanda, workflow multi-arch com smoke test real de compressão JS/CSS, OCR `eng`+`por` e `ocrmypdf --clean --deskew`, healthcheck Python e `logo.jpg`).
-- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-073`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
+- `tests/test_free_flight_api.py`: Testes específicos do FreeFlight API (imagem oficial `ghcr.io/ethos6/free-flight-api:1.0.0`, porta `8095 -> 8000` com `exposable: true`, `no-new-privileges:true`, guardas `${VAR:-default}`/`${VAR:-}` para `FREEFLIGHT_*`, campos sensíveis mascarados, documentação `/v2/point/{lat}/{lon}/{nm}`, healthcheck `/health` e `logo.jpg`).
+- `tests/test_regression.py`: **Suíte Anti-Regressão** (`REG-001` a `REG-074`) documentando cada caso de borda para garantir que bugs anteriores nunca voltem a ocorrer.
 - `.github/workflows/ci.yml`: Automação contínua no GitHub Actions disparada a cada push e pull request.
 
 ---

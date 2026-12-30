@@ -69,6 +69,7 @@ Tracker:
 - REG-065: All Selkies-bundled custom packages must pin Selkies >= 2.3.1, install VA-API/Vulkan/NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, handle /dev/dri supplementary groups, and use package-specific supervisor identifiers
 - REG-066: CI workflows must avoid SIGPIPE from `| grep -q/-iq/-qw` under `set -euo pipefail`, test every Go package in `ci.yml`, set `STOPSIGNAL SIGTERM` on every custom Dockerfile, enforce `MEM_LIMIT`/`SHM_SIZE` on browser composes, harden Zendriver token comparison/CI/Dependabot
 - REG-067: arr-mcp must use official pinned multi-arch ghcr.io/bardesss/arr-mcp:2.11.2 (no 'v' prefix, no custom package/workflow), expose port 6060 -> 6060 with exposable=true, persist /config, apply no-new-privileges:true, guard PUID/PGID/LOG_LEVEL with ${VAR:-default}, and probe 127.0.0.1:6060/healthz
+- REG-074: free-flight-api must use official pinned multi-arch ghcr.io/ethos6/free-flight-api:1.0.0 (no 'v' prefix, no custom package/workflow), expose port 8095 -> 8000 (avoiding Defguard 8000 and LibreSpeed 8084), mask secret/API key fields, guard FREEFLIGHT_* vars with defaults/pass-through, and probe 127.0.0.1:8000/health
 """
 
 import re
@@ -2457,6 +2458,40 @@ def test_reg_073_pic_smaller_compresses_js_css_wasm_with_vary_accept_encoding(re
     wf_text = (repo_root / ".github" / "workflows" / "docker-pic-smaller.yml").read_text(encoding="utf-8")
     assert "content-encoding:[[:space:]]*gzip" in wf_text
     assert "vary:.*Accept-Encoding" in wf_text
+
+
+def test_reg_074_free_flight_api_official_image_ports_secrets_and_healthcheck(repo_root, get_app_config, get_app_compose):
+    """[REG-074] free-flight-api must pin the official multi-arch ghcr.io/ethos6/free-flight-api:1.0.0
+    image (no 'v' prefix, no custom packages/ or workflow), map ${APP_PORT}:8000 on port 8095
+    (avoiding Defguard port 8000 and LibreSpeed port 8084), mask secret/key fields, set
+    no-new-privileges:true, guard FREEFLIGHT_* env vars with defaults or empty pass-through,
+    and probe http://127.0.0.1:8000/health."""
+    cfg = get_app_config("free-flight-api")
+    compose = get_app_compose("free-flight-api")
+
+    version = str(cfg.get("version", ""))
+    assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-074] Expected X.Y.Z tag (no 'v' prefix), got '{version}'"
+    assert cfg.get("port") == 8095
+    assert cfg.get("exposable") is True
+
+    fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
+    assert fields["FREEFLIGHT_OPENSKY_CLIENT_SECRET"]["type"] == "password"
+    assert fields["FREEFLIGHT_API_KEYS"]["type"] == "password"
+    assert fields["FREEFLIGHT_CACHE_TTL"]["default"] == 5
+
+    services = compose["services"]
+    assert list(services.keys()) == ["free-flight-api"]
+    svc = services["free-flight-api"]
+    assert svc["image"] == f"ghcr.io/ethos6/free-flight-api:{version}"
+    assert svc["security_opt"] == ["no-new-privileges:true"]
+    assert "privileged" not in svc and "network_mode" not in svc
+    assert [str(p) for p in svc["ports"]] == ["${APP_PORT}:8000"]
+    assert svc["x-runtipi"] == {"is_main": True, "internal_port": 8000}
+
+    hc_cmd = " ".join(svc.get("healthcheck", {}).get("test", []))
+    assert "http://127.0.0.1:8000/health" in hc_cmd
+    assert not (repo_root / "packages" / "free-flight-api").exists()
+    assert not (repo_root / ".github" / "workflows" / "docker-free-flight-api.yml").exists()
 
 
 

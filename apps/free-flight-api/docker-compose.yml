@@ -1,0 +1,41 @@
+x-runtipi:
+  schema_version: 2
+
+services:
+  free-flight-api:
+    image: ghcr.io/ethos6/free-flight-api:1.0.0
+    container_name: "${CONTAINER_NAME:-free-flight-api}"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${APP_PORT}:8000"
+    environment:
+      - TZ=${TZ}
+      - PORT=8000
+      - FREEFLIGHT_PROVIDERS=${FREEFLIGHT_PROVIDERS:-adsb.lol,airplanes.live,adsb.fi}
+      - FREEFLIGHT_OPENSKY=${FREEFLIGHT_OPENSKY:-true}
+      - FREEFLIGHT_OPENSKY_CLIENT_ID=${FREEFLIGHT_OPENSKY_CLIENT_ID:-}
+      - FREEFLIGHT_OPENSKY_CLIENT_SECRET=${FREEFLIGHT_OPENSKY_CLIENT_SECRET:-}
+      - FREEFLIGHT_CACHE_TTL=${FREEFLIGHT_CACHE_TTL:-5}
+      - FREEFLIGHT_WORLD_TTL=${FREEFLIGHT_WORLD_TTL:-}
+      - FREEFLIGHT_TIMEOUT=${FREEFLIGHT_TIMEOUT:-6}
+      - FREEFLIGHT_PHOTOS=${FREEFLIGHT_PHOTOS:-true}
+      - FREEFLIGHT_API_KEYS=${FREEFLIGHT_API_KEYS:-}
+      - FREEFLIGHT_RATE_LIMIT=${FREEFLIGHT_RATE_LIMIT:-0}
+      - FREEFLIGHT_CORS_ORIGINS=${FREEFLIGHT_CORS_ORIGINS:-*}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - tipi_main_network
+    x-runtipi:
+      is_main: true
+      internal_port: 8000
+
+networks:
+  tipi_main_network:
+    external: true
