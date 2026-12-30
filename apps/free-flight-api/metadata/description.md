@@ -1,18 +1,19 @@
 # FreeFlight API
 
-**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.1` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
+**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.2` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
 
 ## Features
 
 - **Extended Provider Coverage:**
   - **adsb.fi** — Free community feed (no key required).
-  - **FlyItalyADSB** — Enabled when `FLYITALYADSB_API_KEY` is provided (`X-Api-Key` header, automatic `nm -> km` radius conversion capped at `500 km`, `2.1s` pacing for the free `30 req/min` / `300k/month` tier).
+  - **FlyItalyADSB** — Enabled when `FLYITALYADSB_API_KEY` is provided (`X-Api-Key` header, automatic `nm -> km` radius conversion capped at `500 km`, `2.1s` pacing plus `9.0s` rolling floor protecting the free `30 req/min` / `300k/month` tier).
   - **adsb.lol** — Free community feed with automatic backoff/cooldown on HTTP `429`.
   - **AvioADSB** — Automatic last-resort fallback in anonymous mode (`10.5s` pacing and hard `90 req/24h` sliding cap under the `100/day` anonymous limit); joins primary rotation when `AVIOADSB_API_KEY` is set.
   - **airplanes.live** — Enabled when `AIRPLANES_LIVE_API_KEY` is set (remains disabled otherwise to avoid constant HTTP `403`).
   - **OpenSky Network** — Optional global snapshot (`/v1/flights/world`) and large-area fallback.
-- **Rotation & Failover Modes (`FREEFLIGHT_QUERY_MODE`):**
-  - `round_robin` *(default)*: Queries **one** healthy primary provider per cache refresh, rotating evenly across providers to avoid flooding a single API and failing over immediately on errors.
+- **Staggered Rolling Cache & Failover Modes (`FREEFLIGHT_QUERY_MODE`):**
+  - `rolling` *(default)*: A single global background harvester polls **one** healthy primary provider every `FREEFLIGHT_ROLLING_INTERVAL` seconds (default `5s`), stores each provider's snapshot in its own slice, merges fresh slices by ICAO hex with aged `seen_pos_s`, and serves clients instantly from memory regardless of client polling rate (zero flicker, quota-safe, idle eviction after `FREEFLIGHT_ROLLING_IDLE_TTL`).
+  - `round_robin`: Queries **one** healthy primary provider per cache refresh, rotating evenly across providers and failing over immediately on errors.
   - `merge`: Queries all healthy primary providers in parallel and merges records by ICAO hex.
   - `fast`: Queries primary providers sequentially in priority order, stopping at the first valid response.
 - **Grid Cache & Drop-In Compatibility:** Snaps nearby requests onto a shared cache grid (`FREEFLIGHT_CACHE_TTL`, default `5s`), serving OpenSky (`/api/states/all`) and ADSBExchange v2 (`/v2/point/{lat}/{lon}/{nm}`, `/v2/hex/`, `/v2/callsign/`, `/v2/reg/`, `/v2/type/`, `/v2/mil`, `/v2/sqk/`) endpoints ready for **RadarMASH** and `tar1090`-style clients.
@@ -32,7 +33,7 @@
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `FREEFLIGHT_QUERY_MODE` | Provider strategy (`round_robin`, `merge`, `fast`) | `round_robin` |
+| `FREEFLIGHT_QUERY_MODE` | Provider strategy (`rolling`, `round_robin`, `merge`, `fast`) | `rolling` |
 | `FREEFLIGHT_PROVIDERS` | Comma-separated ADS-B networks in priority order | `adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live` |
 | `FLYITALYADSB_API_KEY` | Optional FlyItalyADSB API key (`X-Api-Key`) | *(disabled)* |
 | `AVIOADSB_API_KEY` | Optional AvioADSB contributor API key | *(fallback 90/24h)* |
@@ -40,7 +41,10 @@
 | `FREEFLIGHT_OPENSKY` | Enable OpenSky global snapshot (`true` or `false`) | `true` |
 | `FREEFLIGHT_OPENSKY_CLIENT_ID` | Optional OpenSky API client ID (enables 90s refresh) | *(unset)* |
 | `FREEFLIGHT_OPENSKY_CLIENT_SECRET` | Optional OpenSky API client secret | *(unset)* |
-| `FREEFLIGHT_CACHE_TTL` | Shared area cache duration in seconds | `5` |
+| `FREEFLIGHT_CACHE_TTL` | Shared area cache duration in seconds (`round_robin`/`merge`/`fast`/lookups) | `5` |
+| `FREEFLIGHT_ROLLING_INTERVAL` | Global interval in seconds between staggered provider requests (`rolling`) | `5` |
+| `FREEFLIGHT_ROLLING_STALE_TTL` | Optional max age in seconds for a provider slice in `rolling` mode | *(auto: 45–180s)* |
+| `FREEFLIGHT_ROLLING_IDLE_TTL` | Seconds without client polls before pausing a region in `rolling` mode | `60` |
 | `FREEFLIGHT_WORLD_TTL` | Optional OpenSky world snapshot refresh interval in seconds | *(auto: 900s / 90s)* |
 | `FREEFLIGHT_TIMEOUT` | Upstream request timeout in seconds | `6` |
 | `FREEFLIGHT_PHOTOS` | Fetch aircraft photos from planespotters.net (`true` or `false`) | `true` |

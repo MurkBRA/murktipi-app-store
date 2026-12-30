@@ -1,6 +1,277 @@
+import asyncio
+import importlib.util
 import py_compile
 import re
+import sys
+import time
+import types
+from pathlib import Path
+from typing import Any, ClassVar
+
 from PIL import Image
+from pydantic import BaseModel, Field
+
+
+def _load_freeflight_modules(pkg_dir: Path):
+    """Load packages/free-flight-api/*.py with minimal stubs for upstream-only modules."""
+    saved = {k: v for k, v in sys.modules.items() if k == "freeflight" or k.startswith("freeflight.")}
+    try:
+        pkg = types.ModuleType("freeflight")
+        pkg.__path__ = [str(pkg_dir)]
+        pkg.__version__ = "1.0.2"
+        sys.modules["freeflight"] = pkg
+
+        models_mod = types.ModuleType("freeflight.models")
+
+        class Aircraft(BaseModel):
+            hex: str
+            callsign: str | None = None
+            registration: str | None = None
+            type: str | None = None
+            description: str | None = None
+            lat: float | None = None
+            lon: float | None = None
+            altitude_ft: int | None = None
+            altitude_m: int | None = None
+            geo_altitude_ft: int | None = None
+            on_ground: bool = False
+            ground_speed_kt: float | None = None
+            speed_kmh: float | None = None
+            track: float | None = None
+            vertical_rate_fpm: int | None = None
+            squawk: str | None = None
+            emergency: str | None = None
+            category: str | None = None
+            military: bool = False
+            origin_country: str | None = None
+            position_source: str | None = None
+            seen_pos_s: float | None = None
+            distance_nm: float | None = None
+            provider: str = ""
+            providers: list[str] = Field(default_factory=list)
+
+            def fill_units(self):
+                if self.altitude_ft is not None and self.altitude_m is None:
+                    self.altitude_m = round(self.altitude_ft / 3.28084)
+                if self.ground_speed_kt is not None and self.speed_kmh is None:
+                    self.speed_kmh = round(self.ground_speed_kt * 1.852, 1)
+                return self
+
+        class ProviderReport(BaseModel):
+            name: str
+            ok: bool
+            aircraft: int = 0
+            elapsed_ms: int = 0
+            error: str | None = None
+            skipped: bool = False
+
+        class FlightsResponse(BaseModel):
+            count: int
+            aircraft: list[Aircraft]
+            providers: list[ProviderReport] = Field(default_factory=list)
+            cached: bool = False
+            timestamp: float = 0.0
+
+        models_mod.Aircraft = Aircraft
+        models_mod.ProviderReport = ProviderReport
+        models_mod.FlightsResponse = FlightsResponse
+        sys.modules["freeflight.models"] = models_mod
+
+        enrich_mod = types.ModuleType("freeflight.enrich")
+
+        class TTLCache:
+            def __init__(self, ttl: float, max_items: int = 20000) -> None:
+                self.ttl, self.max_items = ttl, max_items
+                self._d: dict[str, tuple[float, Any]] = {}
+                self.last_ttl_set: float | None = None
+
+            def get(self, key: str) -> tuple[bool, Any]:
+                hit = self._d.get(key)
+                if hit and hit[0] > time.monotonic():
+                    return True, hit[1]
+                return False, None
+
+            def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+                eff = self.ttl if ttl is None else ttl
+                self.last_ttl_set = eff
+                self._d[key] = (time.monotonic() + eff, value)
+
+        class Enricher:
+            def __init__(self, ttl: float = 86400, photos: bool = True) -> None:
+                self.ttl, self.photos = ttl, photos
+
+            async def route(self, client, callsign):
+                return None
+
+            async def aircraft(self, client, hex_):
+                return None
+
+        enrich_mod.TTLCache = TTLCache
+        enrich_mod.Enricher = Enricher
+        sys.modules["freeflight.enrich"] = enrich_mod
+
+        prov_pkg = types.ModuleType("freeflight.providers")
+        prov_pkg.__path__ = []
+        sys.modules["freeflight.providers"] = prov_pkg
+
+        base_mod = types.ModuleType("freeflight.providers.base")
+        base_mod.USER_AGENT = "FreeFlightTest/1.0"
+        base_mod.EMERGENCY_SQUAWKS = {"7500": "unlawful", "7600": "nordo", "7700": "general"}
+
+        class ProviderError(Exception):
+            pass
+
+        class ProviderBusy(ProviderError):
+            pass
+
+        class ProviderBlocked(ProviderError):
+            pass
+
+        class Unsupported(ProviderError):
+            pass
+
+        class Provider:
+            name: ClassVar[str]
+            url: ClassVar[str] = ""
+            license: ClassVar[str] = ""
+            kinds: ClassVar[set[str]] = set()
+            min_interval: ClassVar[float] = 1.05
+
+            def __init__(self, max_wait: float = 2.5) -> None:
+                self.max_wait = max_wait
+                self.cooldown_until = 0.0
+                self.failures = 0
+                self.requests = 0
+                self.successes = 0
+                self.last_error: str | None = None
+
+            def available(self) -> bool:
+                return time.monotonic() >= self.cooldown_until
+
+            def _fail(self, err: str, blocked: bool) -> None:
+                self.failures += 1
+                self.requests += 1
+                self.last_error = err
+                self.cooldown_until = time.monotonic() + (30.0 if blocked else 0.0)
+
+            def status(self) -> dict[str, Any]:
+                return {
+                    "name": self.name,
+                    "available": self.available(),
+                    "cooldown_seconds": max(0, round(self.cooldown_until - time.monotonic())),
+                    "requests": self.requests,
+                    "last_error": self.last_error,
+                }
+
+            async def query(self, client, kind: str, **params: Any):
+                raise Unsupported(kind)
+
+        def haversine_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+            import math
+
+            r = 3440.065
+            p1, p2 = math.radians(lat1), math.radians(lat2)
+            dp, dl = p2 - p1, math.radians(lon2 - lon1)
+            a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+            return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+        def clean_callsign(value: Any) -> str | None:
+            if not value:
+                return None
+            return str(value).strip().upper() or None
+
+        base_mod.Provider = Provider
+        base_mod.ProviderError = ProviderError
+        base_mod.ProviderBusy = ProviderBusy
+        base_mod.ProviderBlocked = ProviderBlocked
+        base_mod.Unsupported = Unsupported
+        base_mod.haversine_nm = haversine_nm
+        base_mod.clean_callsign = clean_callsign
+        sys.modules["freeflight.providers.base"] = base_mod
+
+        opensky_mod = types.ModuleType("freeflight.providers.opensky")
+
+        class OpenSky(Provider):
+            name = "opensky"
+            kinds = {"world", "hex"}
+
+            def __init__(self, client_id=None, client_secret=None):
+                super().__init__()
+                self.authenticated = bool(client_id and client_secret)
+
+        opensky_mod.OpenSky = OpenSky
+        opensky_mod.parse_states = lambda data: []
+        sys.modules["freeflight.providers.opensky"] = opensky_mod
+
+        def _load_file(mod_name: str, file_name: str, *, is_package: bool = False):
+            spec = importlib.util.spec_from_file_location(
+                mod_name,
+                pkg_dir / file_name,
+                submodule_search_locations=[] if is_package else None,
+            )
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        readsb_mod = _load_file("freeflight.providers.readsb", "providers_readsb.py")
+        prov_init_mod = _load_file("freeflight.providers", "providers_init.py", is_package=True)
+        config_mod = _load_file("freeflight.config", "config.py")
+        core_mod = _load_file("freeflight.core", "core.py")
+
+        return types.SimpleNamespace(
+            config=config_mod,
+            core=core_mod,
+            models=models_mod,
+            base=base_mod,
+            readsb=readsb_mod,
+            providers_init=prov_init_mod,
+        )
+    finally:
+        for k in list(sys.modules):
+            if k == "freeflight" or k.startswith("freeflight."):
+                sys.modules.pop(k, None)
+        sys.modules.update(saved)
+
+
+class _StubProvider:
+    def __init__(self, base_mod, name: str, responses: list[Any], *, fallback_only: bool = False, rolling_min_interval: float = 0.0):
+        self.name = name
+        self.kinds = {"point"}
+        self.configured = True
+        self.fallback_only = fallback_only
+        self.rolling_min_interval = rolling_min_interval
+        self.cooldown_until = 0.0
+        self.calls = 0
+        self.last_error = None
+        self._responses = list(responses)
+        self._base = base_mod
+
+    def available(self) -> bool:
+        return time.monotonic() >= self.cooldown_until
+
+    def _fail(self, err: str, blocked: bool) -> None:
+        self.last_error = err
+        if blocked:
+            self.cooldown_until = time.monotonic() + 30.0
+
+    def status(self) -> dict[str, Any]:
+        return {"name": self.name, "available": self.available(), "requests": self.calls, "last_error": self.last_error}
+
+    async def query(self, client, kind: str, **params: Any):
+        self.calls += 1
+        item = self._responses.pop(0) if len(self._responses) > 1 else self._responses[0]
+        if callable(item):
+            item = item()
+            if asyncio.iscoroutine(item):
+                item = await item
+        if isinstance(item, Exception):
+            if isinstance(item, self._base.ProviderBlocked):
+                self._fail(str(item), blocked=True)
+            else:
+                self._fail(str(item), blocked=False)
+            raise item
+        return item
 
 
 def test_free_flight_api_config_fields_and_metadata(get_app_config):
@@ -11,7 +282,7 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert config["available"] is True
     assert config["dynamic_config"] is True
     assert config["exposable"] is True
-    assert config["version"] == "1.0.1"
+    assert config["version"] == "1.0.2"
     assert config["version"] != "latest"
     assert re.match(r"^\d+\.\d+\.\d+$", config["version"])
     assert config["tipi_version"] >= 2
@@ -31,6 +302,9 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
         "FREEFLIGHT_OPENSKY_CLIENT_ID",
         "FREEFLIGHT_OPENSKY_CLIENT_SECRET",
         "FREEFLIGHT_CACHE_TTL",
+        "FREEFLIGHT_ROLLING_INTERVAL",
+        "FREEFLIGHT_ROLLING_STALE_TTL",
+        "FREEFLIGHT_ROLLING_IDLE_TTL",
         "FREEFLIGHT_WORLD_TTL",
         "FREEFLIGHT_TIMEOUT",
         "FREEFLIGHT_PHOTOS",
@@ -40,8 +314,9 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
         "CONTAINER_NAME",
     }
 
-    assert fields["FREEFLIGHT_QUERY_MODE"]["default"] == "round_robin"
+    assert fields["FREEFLIGHT_QUERY_MODE"]["default"] == "rolling"
     assert [opt["value"] for opt in fields["FREEFLIGHT_QUERY_MODE"]["options"]] == [
+        "rolling",
         "round_robin",
         "merge",
         "fast",
@@ -61,6 +336,12 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert [opt["value"] for opt in fields["FREEFLIGHT_OPENSKY"]["options"]] == ["true", "false"]
     assert fields["FREEFLIGHT_CACHE_TTL"]["type"] == "number"
     assert fields["FREEFLIGHT_CACHE_TTL"]["default"] == 5
+    assert fields["FREEFLIGHT_ROLLING_INTERVAL"]["type"] == "number"
+    assert fields["FREEFLIGHT_ROLLING_INTERVAL"]["default"] == 5
+    assert fields["FREEFLIGHT_ROLLING_STALE_TTL"]["type"] == "number"
+    assert fields["FREEFLIGHT_ROLLING_STALE_TTL"]["required"] is False
+    assert fields["FREEFLIGHT_ROLLING_IDLE_TTL"]["type"] == "number"
+    assert fields["FREEFLIGHT_ROLLING_IDLE_TTL"]["default"] == 60
     assert fields["FREEFLIGHT_TIMEOUT"]["type"] == "number"
     assert fields["FREEFLIGHT_TIMEOUT"]["default"] == 6
     assert fields["FREEFLIGHT_PHOTOS"]["default"] == "true"
@@ -94,7 +375,7 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
     assert env == [
         "TZ=${TZ}",
         "PORT=8000",
-        "FREEFLIGHT_QUERY_MODE=${FREEFLIGHT_QUERY_MODE:-round_robin}",
+        "FREEFLIGHT_QUERY_MODE=${FREEFLIGHT_QUERY_MODE:-rolling}",
         "FREEFLIGHT_PROVIDERS=${FREEFLIGHT_PROVIDERS:-adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live}",
         "FLYITALYADSB_API_KEY=${FLYITALYADSB_API_KEY:-}",
         "AVIOADSB_API_KEY=${AVIOADSB_API_KEY:-}",
@@ -103,6 +384,9 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
         "FREEFLIGHT_OPENSKY_CLIENT_ID=${FREEFLIGHT_OPENSKY_CLIENT_ID:-}",
         "FREEFLIGHT_OPENSKY_CLIENT_SECRET=${FREEFLIGHT_OPENSKY_CLIENT_SECRET:-}",
         "FREEFLIGHT_CACHE_TTL=${FREEFLIGHT_CACHE_TTL:-5}",
+        "FREEFLIGHT_ROLLING_INTERVAL=${FREEFLIGHT_ROLLING_INTERVAL:-5}",
+        "FREEFLIGHT_ROLLING_STALE_TTL=${FREEFLIGHT_ROLLING_STALE_TTL:-}",
+        "FREEFLIGHT_ROLLING_IDLE_TTL=${FREEFLIGHT_ROLLING_IDLE_TTL:-60}",
         "FREEFLIGHT_WORLD_TTL=${FREEFLIGHT_WORLD_TTL:-}",
         "FREEFLIGHT_TIMEOUT=${FREEFLIGHT_TIMEOUT:-6}",
         "FREEFLIGHT_PHOTOS=${FREEFLIGHT_PHOTOS:-true}",
@@ -155,6 +439,7 @@ def test_free_flight_api_description_documents_usage_and_vars(apps_dir, get_app_
     assert "RadarMASH" in desc_text
     assert "FlyItalyADSB" in desc_text
     assert "AvioADSB" in desc_text
+    assert "rolling" in desc_text
     assert "round_robin" in desc_text
     for field in config["form_fields"]:
         assert f"`{field['env_variable']}`" in desc_text
@@ -175,3 +460,260 @@ def test_free_flight_api_logo_is_square_official_navy_jpg(apps_dir):
             if px[0] <= 30 and 15 <= px[1] <= 55 and 35 <= px[2] <= 80
         )
         assert navy_pixels > 50000, f"Expected official FreeFlight navy mark pixels, got {navy_pixels}"
+
+
+def test_rolling_staggered_accumulation_and_slice_replacement(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+
+    def ac(hex_, lat=-16.62, lon=-49.24, prov="adsb.fi", seen=1.0, **kw):
+        return Aircraft(hex=hex_, lat=lat, lon=lon, provider=prov, providers=[prov], seen_pos_s=seen, **kw)
+
+    async def scenario():
+        p_fi = _StubProvider(ff_mod.base, "adsb.fi", [[ac("e4a274", prov="adsb.fi", callsign="PSSFJ")], []])
+        p_it = _StubProvider(ff_mod.base, "flyitalyadsb", [[], []])
+        p_lol = _StubProvider(ff_mod.base, "adsb.lol", [[ac("e4a995", prov="adsb.lol", callsign="PSATT")]])
+        settings = ff_mod.config.Settings(query_mode="rolling", rolling_interval=10.0, opensky_enabled=False)
+
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[p_fi, p_it, p_lol], opensky=None) as ff:
+            # Cold start fetches only adsb.fi (first in priority order).
+            r0 = await ff.nearby(-16.6194, -49.2385, 23)
+            assert r0.cached is False
+            assert [a.hex for a in r0.aircraft] == ["e4a274"]
+            assert (p_fi.calls, p_it.calls, p_lol.calls) == (1, 0, 0)
+
+            # Subsequent client read hits cache immediately with zero extra upstream calls.
+            r0_cached = await ff.nearby(-16.6194, -49.2385, 23)
+            assert r0_cached.cached is True
+            assert [a.hex for a in r0_cached.aircraft] == ["e4a274"]
+            assert (p_fi.calls, p_it.calls, p_lol.calls) == (1, 0, 0)
+
+            # Tick 1 hits flyitalyadsb (empty []): must NOT erase adsb.fi's slice!
+            region = next(iter(ff._rolling_regions.values()))
+            assert await ff._refresh_region_once(region) is True
+            assert (p_fi.calls, p_it.calls, p_lol.calls) == (1, 1, 0)
+            r1 = await ff.nearby(-16.6194, -49.2385, 23)
+            assert [a.hex for a in r1.aircraft] == ["e4a274"]
+
+            # Tick 2 hits adsb.lol: merges union [e4a274, e4a995].
+            assert await ff._refresh_region_once(region) is True
+            assert (p_fi.calls, p_it.calls, p_lol.calls) == (1, 1, 1)
+            r2 = await ff.nearby(-16.6194, -49.2385, 23)
+            assert {a.hex for a in r2.aircraft} == {"e4a274", "e4a995"}
+
+            # Tick 3 refreshes adsb.fi with []: e4a274 is removed cleanly while e4a995 stays!
+            assert await ff._refresh_region_once(region) is True
+            assert (p_fi.calls, p_it.calls, p_lol.calls) == (2, 1, 1)
+            r3 = await ff.nearby(-16.6194, -49.2385, 23)
+            assert [a.hex for a in r3.aircraft] == ["e4a995"]
+
+    asyncio.run(scenario())
+
+
+def test_merge_aircraft_fixes_zero_false_other_and_calc_track(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+
+    # calc_track fallback when track and true_heading are absent
+    parsed = ff_mod.readsb.parse_readsb(
+        {"ac": [{"hex": "e4a7a5", "lat": -16.65, "lon": -49.46, "alt_baro": 4375, "calc_track": 357, "type": "adsb_icao"}]},
+        "flyitalyadsb",
+    )
+    assert len(parsed) == 1
+    assert parsed[0].track == 357.0
+
+    # Older slice has stale non-zero/True/adsb values; fresher slice has 0/0.0/False/"other".
+    older = Aircraft(
+        hex="e4a111",
+        lat=-16.60,
+        lon=-49.20,
+        altitude_ft=1500,
+        ground_speed_kt=120.0,
+        track=90.0,
+        on_ground=True,
+        military=True,
+        position_source="adsb",
+        callsign="TAM1234",
+        seen_pos_s=12.0,
+        provider="adsb.fi",
+        providers=["adsb.fi"],
+    )
+    fresher = Aircraft(
+        hex="e4a111",
+        lat=-16.61,
+        lon=-49.21,
+        altitude_ft=0,
+        ground_speed_kt=0.0,
+        track=0.0,
+        on_ground=False,
+        military=False,
+        position_source="other",
+        seen_pos_s=2.0,
+        provider="flyitalyadsb",
+        providers=["flyitalyadsb"],
+    )
+    merged = ff_mod.core.merge_aircraft([[older], [fresher]])
+    assert len(merged) == 1
+    ac = merged[0]
+    assert ac.lat == -16.61
+    assert ac.altitude_ft == 0
+    assert ac.ground_speed_kt == 0.0
+    assert ac.track == 0.0
+    assert ac.on_ground is False
+    assert ac.military is True
+    assert ac.callsign == "TAM1234"
+    assert ac.position_source == "adsb"
+    assert ac.provider == "flyitalyadsb"
+    assert ac.providers == ["adsb.fi", "flyitalyadsb"]
+
+    # All-None seen_pos_s tie-breaks toward the later (newer) slice.
+    t_old = Aircraft(hex="e4b222", lat=-16.60, lon=-49.20, seen_pos_s=None, provider="adsb.fi", providers=["adsb.fi"])
+    t_new = Aircraft(hex="e4b222", lat=-16.65, lon=-49.25, seen_pos_s=None, provider="adsb.lol", providers=["adsb.lol"])
+    assert ff_mod.core.merge_aircraft([[t_old], [t_new]])[0].lat == -16.65
+
+
+def test_rolling_aging_seen_pos_prefers_newer_slice(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+
+    async def scenario():
+        settings = ff_mod.config.Settings(query_mode="rolling", rolling_interval=10.0, opensky_enabled=False)
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[], opensky=None) as ff:
+            now = time.monotonic()
+            reg = ff_mod.core._RollingRegion(key="k", lat=-16.5, lon=-49.25, radius=50, last_access=now)
+            rep = ff_mod.models.ProviderReport(name="p", ok=True, aircraft=1)
+            # Older slice had raw seen_pos_s=1.0, fetched 20s ago -> effective seen_pos_s = 21.0
+            reg.slices["adsb.fi"] = ff_mod.core._ProviderSlice(
+                aircraft=[Aircraft(hex="abc123", lat=-16.50, lon=-49.20, seen_pos_s=1.0, provider="adsb.fi", providers=["adsb.fi"])],
+                fetched_at=now - 20.0,
+                wall_ts=time.time() - 20.0,
+                report=rep,
+            )
+            # Newer slice had raw seen_pos_s=4.0, fetched 1s ago -> effective seen_pos_s = 5.0 (fresher!)
+            reg.slices["adsb.lol"] = ff_mod.core._ProviderSlice(
+                aircraft=[Aircraft(hex="abc123", lat=-16.55, lon=-49.25, seen_pos_s=4.0, provider="adsb.lol", providers=["adsb.lol"])],
+                fetched_at=now - 1.0,
+                wall_ts=time.time() - 1.0,
+                report=rep,
+            )
+            res = ff._materialize_region(reg, now, cached=True)
+            assert res.count == 1
+            assert res.aircraft[0].lat == -16.55
+            assert 4.9 <= res.aircraft[0].seen_pos_s <= 5.1
+
+    asyncio.run(scenario())
+
+
+def test_rolling_failover_fallback_protection_and_soft_floor(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+
+    async def scenario():
+        p_fi = _StubProvider(ff_mod.base, "adsb.fi", [ff_mod.base.ProviderBlocked("HTTP 429")])
+        p_it = _StubProvider(
+            ff_mod.base,
+            "flyitalyadsb",
+            [[Aircraft(hex="e4a274", lat=-16.62, lon=-49.24, provider="flyitalyadsb", providers=["flyitalyadsb"])]],
+            rolling_min_interval=9.0,
+        )
+        p_fb = _StubProvider(ff_mod.base, "avioadsb", [[]], fallback_only=True)
+        settings = ff_mod.config.Settings(query_mode="rolling", rolling_interval=10.0, opensky_enabled=False)
+
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[p_fi, p_it, p_fb], opensky=None) as ff:
+            # Cold start: adsb.fi returns 429 -> fails over immediately to flyitalyadsb; fallback untouched.
+            r0 = await ff.nearby(-16.6194, -49.2385, 23)
+            assert [a.hex for a in r0.aircraft] == ["e4a274"]
+            assert p_fi.calls == 1
+            assert p_it.calls == 1
+            assert p_fb.calls == 0
+
+            # Immediate next tick: adsb.fi is in cooldown, flyitalyadsb is inside soft 9.0s floor ->
+            # keeps serving fresh cache without hitting flyitalyadsb or burning fallback quota!
+            region = next(iter(ff._rolling_regions.values()))
+            assert await ff._refresh_region_once(region) is False
+            assert p_it.calls == 1
+            assert p_fb.calls == 0
+            r1 = await ff.nearby(-16.6194, -49.2385, 23)
+            assert [a.hex for a in r1.aircraft] == ["e4a274"]
+
+            # Simulate FlyItalyADSB soft floor elapsed -> refreshes normally.
+            ff._provider_last_hit["flyitalyadsb"] = time.monotonic() - 10.0
+            assert await ff._refresh_region_once(region) is True
+            assert p_it.calls == 2
+            assert p_fb.calls == 0
+
+        # Verify FlyItalyAdsb class itself declares the 9.0s rolling soft floor.
+        assert ff_mod.readsb.FlyItalyAdsb(api_key="dummy").rolling_min_interval == 9.0
+
+        # Verify fallback IS used when all primaries are down and no fresh slice remains.
+        p_dead = _StubProvider(ff_mod.base, "adsb.fi", [ff_mod.base.ProviderBlocked("HTTP 429")])
+        p_fb2 = _StubProvider(ff_mod.base, "avioadsb", [[]], fallback_only=True)
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[p_dead, p_fb2], opensky=None) as ff2:
+            r_fb = await ff2.nearby(-16.6194, -49.2385, 23)
+            assert r_fb.count == 0
+            assert p_fb2.calls == 1
+
+    asyncio.run(scenario())
+
+
+def test_rolling_cold_start_coalescing_eviction_and_empty_ttl(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+
+    async def scenario():
+        async def slow_ok():
+            await asyncio.sleep(0.05)
+            return [Aircraft(hex="abc111", lat=-16.62, lon=-49.24, provider="adsb.fi", providers=["adsb.fi"])]
+
+        p_fi = _StubProvider(ff_mod.base, "adsb.fi", [slow_ok])
+        settings = ff_mod.config.Settings(
+            query_mode="rolling",
+            rolling_interval=10.0,
+            rolling_idle_ttl=1.0,
+            rolling_max_regions=2,
+            cache_ttl=10.0,
+            opensky_enabled=False,
+        )
+
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[p_fi], opensky=None) as ff:
+            # 5 concurrent cold-start callers share 1 upstream request.
+            results = await asyncio.gather(*(ff.nearby(-16.6194, -49.2385, 23) for _ in range(5)))
+            assert p_fi.calls == 1
+            assert all(r.count == 1 for r in results)
+
+            # Adding 2 more regions triggers LRU cap (max_regions=2).
+            await ff.nearby(-23.55, -46.63, 25)
+            await ff.nearby(-15.79, -47.88, 25)
+            assert len(ff._rolling_regions) == 2
+
+            # Aging all regions past idle_ttl evicts them cleanly.
+            for reg in ff._rolling_regions.values():
+                reg.last_access = time.monotonic() - 5.0
+            ff._evict_rolling_regions(time.monotonic())
+            assert len(ff._rolling_regions) == 0
+            st = ff.status()
+            assert st["rolling"]["enabled"] is True
+            assert st["rolling"]["active_regions"] == 0
+
+            # Legacy _shared() respects full cache_ttl even when count == 0 (no 2s override).
+            empty_res = ff_mod.models.FlightsResponse(count=0, aircraft=[], timestamp=time.time())
+            await ff._shared("empty-key", 10.0, lambda: asyncio.sleep(0, result=empty_res))
+            assert ff.cache.last_ttl_set == 10.0
+
+        # Ensure graceful shutdown never leaves an orphan worker task.
+        assert ff._worker_task is None
+
+        # Canceling an in-flight cold start during aclose() must not respawn the harvester.
+        async def hang():
+            await asyncio.sleep(10)
+            return []
+
+        p_hang = _StubProvider(ff_mod.base, "adsb.fi", [hang])
+        ff_shut = ff_mod.core.FreeFlight(settings=settings, providers=[p_hang], opensky=None)
+        caller = asyncio.create_task(ff_shut.nearby(-16.6194, -49.2385, 23))
+        await asyncio.sleep(0.02)
+        await ff_shut.aclose()
+        await asyncio.gather(caller, return_exceptions=True)
+        assert ff_shut._worker_task is None
+
+    asyncio.run(scenario())

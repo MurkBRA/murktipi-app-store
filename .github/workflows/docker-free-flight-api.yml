@@ -74,7 +74,6 @@ jobs:
 
           docker run -d \
             --name free-flight-api-smoke \
-            -e FREEFLIGHT_QUERY_MODE=round_robin \
             -p 127.0.0.1:18000:8000 \
             free-flight-api:ci-test
 
@@ -90,7 +89,11 @@ jobs:
           import json, urllib.request
           with urllib.request.urlopen('http://127.0.0.1:18000/v1/providers', timeout=10) as resp:
               d = json.load(resp)
-          assert d['query_mode'] == 'round_robin', d
+          assert d['query_mode'] == 'rolling', d
+          assert d['rolling']['enabled'] is True, d
+          assert d['rolling']['poll_interval_seconds'] == 5.0, d
+          assert d['rolling']['idle_ttl_seconds'] == 60.0, d
+          assert d['rolling']['active_regions'] == 0, d
           names = {p['name'] for p in d['providers']}
           expected = {'adsb.fi', 'flyitalyadsb', 'adsb.lol', 'avioadsb', 'airplanes.live', 'opensky'}
           assert expected.issubset(names), (expected, names)

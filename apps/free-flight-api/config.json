@@ -5,11 +5,11 @@
   "port": 8095,
   "available": true,
   "categories": ["utilities", "network", "automation", "ai"],
-  "description": "Free, self-hosted live flight tracking API running the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.1 image (AMD64/ARM64), built on top of Ethos6/free-flight-api v1.0.0. Adds FlyItalyADSB (X-Api-Key + km conversion, 30 req/min pacing), AvioADSB (anonymous fallback capped at 90 req/day or primary with API key), optional AIRPLANES_LIVE_API_KEY support, and a round_robin query mode alongside merge and fast modes with circuit breakers on 429/5xx errors. Includes a live Leaflet web map, OpenSky global snapshots, SSE streaming, OpenSky/ADSBExchange v2 drop-in endpoints (/v2/point/{lat}/{lon}/{nm} for RadarMASH), and an MCP server.",
+  "description": "Free, self-hosted live flight tracking API running the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.2 image (AMD64/ARM64), built on top of Ethos6/free-flight-api v1.0.0. Adds FlyItalyADSB (X-Api-Key + km conversion, 30 req/min pacing and monthly-safe rolling floor), AvioADSB (anonymous fallback capped at 90 req/day or primary with API key), optional AIRPLANES_LIVE_API_KEY support, and a staggered rolling-cache harvester mode alongside round_robin, merge, and fast modes with circuit breakers on 429/5xx errors. Includes a live Leaflet web map, OpenSky global snapshots, SSE streaming, OpenSky/ADSBExchange v2 drop-in endpoints (/v2/point/{lat}/{lon}/{nm} for RadarMASH), and an MCP server.",
   "short_desc": "Self-hosted multi-source ADS-B flight tracking API and proxy",
   "author": "Ethos6",
   "tipi_version": 2,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "source": "https://github.com/Ethos6/free-flight-api",
   "website": "https://github.com/Ethos6/free-flight-api",
   "exposable": true,
@@ -19,12 +19,13 @@
     {
       "type": "text",
       "label": "FREEFLIGHT_QUERY_MODE",
-      "hint": "Provider selection mode for regional /v2/point and /v1/flights/nearby queries: round_robin rotates one provider per refresh, merge queries all primaries in parallel, fast uses priority order. Default: round_robin.",
+      "hint": "Provider selection mode for regional /v2/point and /v1/flights/nearby queries: rolling polls one provider per interval into per-provider cache slices and serves clients instantly from merged cache (zero flicker, quota-safe); round_robin rotates one provider per refresh; merge queries all primaries in parallel; fast uses priority order. Default: rolling.",
       "env_variable": "FREEFLIGHT_QUERY_MODE",
-      "default": "round_robin",
+      "default": "rolling",
       "required": false,
       "options": [
-        { "label": "round_robin (Default)", "value": "round_robin" },
+        { "label": "rolling (Default)", "value": "rolling" },
+        { "label": "round_robin", "value": "round_robin" },
         { "label": "merge", "value": "merge" },
         { "label": "fast", "value": "fast" }
       ]
@@ -88,10 +89,35 @@
     {
       "type": "number",
       "label": "FREEFLIGHT_CACHE_TTL",
-      "hint": "Seconds to share cached regional ADS-B responses across clients. Default: 5.",
+      "hint": "Seconds to share cached regional ADS-B responses across clients (used by round_robin, merge, fast, and lookup endpoints). Default: 5.",
       "placeholder": "5",
       "env_variable": "FREEFLIGHT_CACHE_TTL",
       "default": 5,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_ROLLING_INTERVAL",
+      "hint": "Seconds between staggered upstream requests in rolling mode (one primary provider per tick). Default: 5.",
+      "placeholder": "5",
+      "env_variable": "FREEFLIGHT_ROLLING_INTERVAL",
+      "default": 5,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_ROLLING_STALE_TTL",
+      "hint": "Optional maximum age in seconds for a provider's slice in rolling mode before expiring. Leave unset for automatic scaling (two full cycles + 10s, min 45s, max 180s).",
+      "env_variable": "FREEFLIGHT_ROLLING_STALE_TTL",
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_ROLLING_IDLE_TTL",
+      "hint": "Seconds without client requests before rolling mode stops polling a region to save API quota. Default: 60.",
+      "placeholder": "60",
+      "env_variable": "FREEFLIGHT_ROLLING_IDLE_TTL",
+      "default": 60,
       "required": false
     },
     {

@@ -68,7 +68,11 @@ def parse_readsb(data: dict[str, Any], provider: str) -> list[Aircraft]:
                 geo_altitude_ft=_int(r.get("alt_geom")),
                 on_ground=on_ground,
                 ground_speed_kt=_float(r.get("gs")),
-                track=_float(r.get("track") if r.get("track") is not None else r.get("true_heading")),
+                track=_float(
+                    r.get("track")
+                    if r.get("track") is not None
+                    else (r.get("true_heading") if r.get("true_heading") is not None else r.get("calc_track"))
+                ),
                 vertical_rate_fpm=_int(r.get("baro_rate") if r.get("baro_rate") is not None else r.get("geom_rate")),
                 squawk=squawk,
                 emergency=emergency,
@@ -187,6 +191,9 @@ class FlyItalyAdsb(ReadsbProvider):
     license = "free tier with API key (30 req/min, 300k/month)"
     base = "https://api.flyitalyadsb.com/v2"
     min_interval = 2.1
+    # Soft rolling cadence floor (~6.67 req/min = ~288k/month) protects the 300k/month free tier
+    # if all other primary providers go down simultaneously.
+    rolling_min_interval = 9.0
     paths: ClassVar[dict[str, str]] = {
         "point": "/lat/{lat}/lon/{lon}/dist/{radius_km}",
         "hex": "/hex/{hex}",

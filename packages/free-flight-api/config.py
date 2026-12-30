@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-VALID_QUERY_MODES = {"round_robin", "merge", "fast"}
+VALID_QUERY_MODES = {"rolling", "round_robin", "merge", "fast"}
 
 
 def _load_dotenv(path: str = ".env") -> None:
@@ -31,7 +31,7 @@ def _num(name: str, default: float) -> float:
         return default
 
 
-def _mode(name: str, default: str = "round_robin") -> str:
+def _mode(name: str, default: str = "rolling") -> str:
     raw = os.getenv(name, default).strip().lower()
     return raw if raw in VALID_QUERY_MODES else default
 
@@ -41,7 +41,7 @@ class Settings:
     providers: list[str] = field(
         default_factory=lambda: ["adsb.fi", "flyitalyadsb", "adsb.lol", "avioadsb", "airplanes.live"]
     )
-    query_mode: str = "round_robin"
+    query_mode: str = "rolling"
     opensky_enabled: bool = True
     opensky_client_id: str | None = None
     opensky_client_secret: str | None = None
@@ -50,6 +50,11 @@ class Settings:
     airplanes_live_api_key: str | None = None
     # How long live area results are shared between clients (seconds)
     cache_ttl: float = 5.0
+    # Rolling staggered-cache harvester settings (used when query_mode == "rolling")
+    rolling_interval: float = 5.0
+    rolling_stale_ttl: float | None = None
+    rolling_idle_ttl: float = 60.0
+    rolling_max_regions: int = 64
     # World snapshot refresh (seconds). Default depends on OpenSky credentials.
     world_ttl: float | None = None
     enrich_ttl: float = 86400.0
@@ -72,14 +77,18 @@ class Settings:
         _load_dotenv(os.getenv("FREEFLIGHT_ENV_FILE", ".env"))
         return cls(
             providers=_list("FREEFLIGHT_PROVIDERS", "adsb.fi,flyitalyadsb,adsb.lol,avioadsb,airplanes.live", lower=True),
-            query_mode=_mode("FREEFLIGHT_QUERY_MODE", "round_robin"),
+            query_mode=_mode("FREEFLIGHT_QUERY_MODE", "rolling"),
             opensky_enabled=os.getenv("FREEFLIGHT_OPENSKY", "true").lower() not in ("0", "false", "no"),
             opensky_client_id=os.getenv("FREEFLIGHT_OPENSKY_CLIENT_ID") or None,
             opensky_client_secret=os.getenv("FREEFLIGHT_OPENSKY_CLIENT_SECRET") or None,
             flyitalyadsb_api_key=os.getenv("FLYITALYADSB_API_KEY") or None,
             avioadsb_api_key=os.getenv("AVIOADSB_API_KEY") or None,
             airplanes_live_api_key=os.getenv("AIRPLANES_LIVE_API_KEY") or None,
-            cache_ttl=_num("FREEFLIGHT_CACHE_TTL", 5),
+            cache_ttl=max(0.5, _num("FREEFLIGHT_CACHE_TTL", 5)),
+            rolling_interval=max(1.0, _num("FREEFLIGHT_ROLLING_INTERVAL", 5)),
+            rolling_stale_ttl=_num("FREEFLIGHT_ROLLING_STALE_TTL", 0) or None,
+            rolling_idle_ttl=max(10.0, _num("FREEFLIGHT_ROLLING_IDLE_TTL", 60)),
+            rolling_max_regions=max(1, int(_num("FREEFLIGHT_ROLLING_MAX_REGIONS", 64))),
             world_ttl=_num("FREEFLIGHT_WORLD_TTL", 0) or None,
             enrich_ttl=_num("FREEFLIGHT_ENRICH_TTL", 86400),
             timeout=_num("FREEFLIGHT_TIMEOUT", 6),

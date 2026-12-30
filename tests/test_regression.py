@@ -2461,11 +2461,11 @@ def test_reg_073_pic_smaller_compresses_js_css_wasm_with_vary_accept_encoding(re
 
 
 def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_root, get_app_config, get_app_compose):
-    """[REG-074] free-flight-api must pin the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.1
+    """[REG-074] free-flight-api must pin the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.2
     image built on top of digest-pinned ghcr.io/ethos6/free-flight-api:1.0.0, expose port 8095 -> 8000
     (avoiding Defguard port 8000 and LibreSpeed port 8084), add FlyItalyADSB (X-Api-Key + nm->km),
     AvioADSB (anonymous fallback capped at 90 req/24h), optional AIRPLANES_LIVE_API_KEY, default to
-    round_robin query mode, mask all secret/key fields, use STOPSIGNAL SIGTERM + exec uvicorn,
+    rolling staggered-cache query mode, mask all secret/key fields, use STOPSIGNAL SIGTERM + exec uvicorn,
     and probe http://127.0.0.1:8000/health."""
     import yaml
 
@@ -2487,8 +2487,10 @@ def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_r
         "FREEFLIGHT_API_KEYS",
     ):
         assert fields[key_var]["type"] == "password"
-    assert fields["FREEFLIGHT_QUERY_MODE"]["default"] == "round_robin"
+    assert fields["FREEFLIGHT_QUERY_MODE"]["default"] == "rolling"
     assert fields["FREEFLIGHT_CACHE_TTL"]["default"] == 5
+    assert fields["FREEFLIGHT_ROLLING_INTERVAL"]["default"] == 5
+    assert fields["FREEFLIGHT_ROLLING_IDLE_TTL"]["default"] == 60
 
     services = compose["services"]
     assert list(services.keys()) == ["free-flight-api"]
