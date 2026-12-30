@@ -86,9 +86,10 @@ jobs:
           done
 
           curl -fsS http://127.0.0.1:18000/health | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']=='ok', d"
-          curl -fsS http://127.0.0.1:18000/v1/providers | python3 - <<'PY'
-          import json, sys
-          d = json.load(sys.stdin)
+          python3 - <<'PY'
+          import json, urllib.request
+          with urllib.request.urlopen('http://127.0.0.1:18000/v1/providers', timeout=10) as resp:
+              d = json.load(resp)
           assert d['query_mode'] == 'round_robin', d
           names = {p['name'] for p in d['providers']}
           expected = {'adsb.fi', 'flyitalyadsb', 'adsb.lol', 'avioadsb', 'airplanes.live', 'opensky'}
