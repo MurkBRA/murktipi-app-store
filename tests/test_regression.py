@@ -2476,7 +2476,7 @@ def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_r
     assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-074] Expected X.Y.Z tag (no 'v' prefix), got '{version}'"
     assert cfg.get("port") == 8095
     assert cfg.get("exposable") is True
-    assert cfg.get("tipi_version") >= 2
+    assert cfg.get("tipi_version") >= 3
 
     fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
     for key_var in (

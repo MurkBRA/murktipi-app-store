@@ -285,7 +285,7 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert config["version"] == "1.0.2"
     assert config["version"] != "latest"
     assert re.match(r"^\d+\.\d+\.\d+$", config["version"])
-    assert config["tipi_version"] >= 2
+    assert config["tipi_version"] >= 3
     assert set(config["categories"]) == {"utilities", "network", "automation", "ai"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/Ethos6/free-flight-api"
