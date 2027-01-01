@@ -284,10 +284,10 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert config["available"] is True
     assert config["dynamic_config"] is True
     assert config["exposable"] is True
-    assert config["version"] == "1.0.3"
+    assert config["version"] == "1.0.4"
     assert config["version"] != "latest"
     assert re.match(r"^\d+\.\d+\.\d+$", config["version"])
-    assert config["tipi_version"] >= 4
+    assert config["tipi_version"] >= 5
     assert set(config["categories"]) == {"utilities", "network", "automation", "ai"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/Ethos6/free-flight-api"
@@ -434,8 +434,13 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
     assert "USER app" in df_text
 
     # Verify all patched Python modules compile cleanly
-    for py_name in ("config.py", "core.py", "predictor.py", "providers_init.py", "providers_readsb.py"):
+    for py_name in ("api.py", "config.py", "core.py", "predictor.py", "providers_init.py", "providers_readsb.py"):
         py_compile.compile(str(pkg_dir / py_name), doraise=True)
+
+    api_text = (pkg_dir / "api.py").read_text(encoding="utf-8")
+    assert "/v2/stream/{lat}/{lon}/{radius}" in api_text
+    assert "wait_region_update" in api_text
+    assert "X-Accel-Buffering" in api_text
 
     readsb_text = (pkg_dir / "providers_readsb.py").read_text(encoding="utf-8")
     assert "class FlyItalyAdsb" in readsb_text
@@ -915,3 +920,49 @@ def test_predictor_safety_guards_out_of_order_outliers_envelopes_and_wrap(repo_r
             assert ff.status()["rolling"]["predictor"]["enabled"] is False
 
     asyncio.run(scenario_disabled())
+
+
+def test_rolling_region_waiter_wakes_on_real_fix_and_cleans_up(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+
+    async def scenario():
+        p_fi = _StubProvider(
+            ff_mod.base,
+            "adsb.fi",
+            [
+                [Aircraft(hex="sse001", lat=-16.60, lon=-49.20, seen_pos_s=0.0, provider="adsb.fi", providers=["adsb.fi"])],
+                [Aircraft(hex="sse001", lat=-16.61, lon=-49.21, seen_pos_s=0.0, provider="adsb.fi", providers=["adsb.fi"])],
+            ],
+        )
+        settings = ff_mod.config.Settings(query_mode="rolling", rolling_interval=10.0, opensky_enabled=False)
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[p_fi], opensky=None) as ff:
+            await ff.nearby(-16.6194, -49.2385, 23)
+            key = ff.region_key(-16.6194, -49.2385, 23)
+            reg = ff._rolling_regions[key]
+            seen_v = reg.version
+            assert seen_v >= 1
+
+            # Waiter returns promptly when _refresh_region_once pushes a real fix.
+            async def trigger():
+                await asyncio.sleep(0.03)
+                await ff._refresh_region_once(reg)
+
+            t0 = time.monotonic()
+            trig = asyncio.create_task(trigger())
+            new_v = await ff.wait_region_update(key, seen_v, 5.0)
+            elapsed = time.monotonic() - t0
+            await trig
+            assert new_v == seen_v + 1
+            assert elapsed < 1.0
+            assert len(reg.waiters) == 0
+
+            # Timeout path cleans up waiter set cleanly.
+            same_v = await ff.wait_region_update(key, new_v, 0.06)
+            assert same_v == new_v
+            assert len(reg.waiters) == 0
+
+            # Already-changed version returns immediately without waiting.
+            assert await ff.wait_region_update(key, new_v - 1, 5.0) == new_v
+
+    asyncio.run(scenario())

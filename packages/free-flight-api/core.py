@@ -79,6 +79,8 @@ class _RollingRegion:
     merged_wall_ts: float = 0.0
     merged_hints: dict[str, MotionHint] = field(default_factory=dict)
     predictor: KinematicPredictor | None = None
+    version: int = 0
+    waiters: set[asyncio.Event] = field(default_factory=set)
 
 
 def _build_provider(name: str, settings: Settings) -> Provider | None:
@@ -202,6 +204,9 @@ class FreeFlight:
 
     async def aclose(self) -> None:
         self._closing = True
+        for reg in self._rolling_regions.values():
+            for ev in tuple(reg.waiters):
+                ev.set()
         task = self._worker_task
         self._worker_task = None
         if task is not None and not task.done():
@@ -387,6 +392,38 @@ class FreeFlight:
             turn_decay_s=s.predict_turn_decay_s,
         )
 
+    def _notify_region(self, region: _RollingRegion) -> None:
+        region.version += 1
+        for ev in tuple(region.waiters):
+            ev.set()
+
+    def region_key(self, lat: float, lon: float, radius_nm: float) -> str:
+        r = max(1.0, min(float(radius_nm), MAX_RADIUS_NM))
+        g_lat, g_lon = round(lat * 4) / 4, round(lon * 4) / 4
+        need = r + haversine_nm(lat, lon, g_lat, g_lon)
+        g_radius = next((b for b in RADIUS_BUCKETS if b >= need), MAX_RADIUS_NM)
+        return f"point:{g_lat}:{g_lon}:{g_radius}:rolling"
+
+    async def wait_region_update(self, key: str, seen_version: int, timeout: float) -> int:
+        """Wait until a real fix updates `key`, or `timeout` seconds elapse."""
+        if self._closing:
+            return seen_version
+        region = self._rolling_regions.get(key)
+        if region is None:
+            await asyncio.sleep(max(0.05, timeout))
+            return seen_version
+        if region.version != seen_version:
+            return region.version
+        ev = asyncio.Event()
+        region.waiters.add(ev)
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=max(0.05, timeout))
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            region.waiters.discard(ev)
+        return region.version
+
     def _rebuild_merged_cache(self, region: _RollingRegion, now: float) -> None:
         """Recompute merged aircraft snapshot only when slices change or expire (zero hot-path model_dump)."""
         fresh_slices = sorted(region.slices.values(), key=lambda sl: sl.fetched_at)
@@ -508,6 +545,7 @@ class FreeFlight:
                 region.last_error = None
                 self._rolling_last_error = None
                 self._rebuild_merged_cache(region, now_mono)
+                self._notify_region(region)
                 return True
 
         has_soft_paced_primary = any(p.available() and not self._provider_rolling_ready(p, now) for p in primaries)
@@ -542,6 +580,7 @@ class FreeFlight:
                     region.last_error = None
                     self._rolling_last_error = None
                     self._rebuild_merged_cache(region, now_mono)
+                    self._notify_region(region)
                     return True
 
         if not ready_primary and has_soft_paced_primary:

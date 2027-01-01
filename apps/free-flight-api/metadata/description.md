@@ -1,6 +1,6 @@
 # FreeFlight API
 
-**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.3` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
+**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.4` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
 
 ## Features
 
@@ -18,7 +18,7 @@
   - `fast`: Queries primary providers sequentially in priority order, stopping at the first valid response.
 - **Real-Time CTR Kinematic Prediction (`FREEFLIGHT_PREDICT`):** Smoothly advances aircraft along straight or curved paths between staggered `5s` rolling polls using per-class speed/turn/bank/acceleration envelopes, `nav_heading` and `nav_altitude_mcp` target capture for airport approaches, out-of-order and MLAT outlier rejection, a hard `FREEFLIGHT_PREDICT_MAX_S` horizon cap, and exponential residual reconciliation when real fixes confirm or correct tracks (keeping `seen_pos` honest).
 - **Grid Cache & Drop-In Compatibility:** Snaps nearby requests onto a shared cache grid (`FREEFLIGHT_CACHE_TTL`, default `5s`), serving OpenSky (`/api/states/all`) and ADSBExchange v2 (`/v2/point/{lat}/{lon}/{nm}`, `/v2/hex/`, `/v2/callsign/`, `/v2/reg/`, `/v2/type/`, `/v2/mil`, `/v2/sqk/`) endpoints ready for **RadarMASH** and `tar1090`-style clients.
-- **Live Map, Enrichment & Graceful Shutdown:** Built-in Leaflet map at `/`, SSE streaming at `/v1/stream/nearby`, `exec uvicorn` PID 1 with `STOPSIGNAL SIGTERM`, non-root `USER app`, `no-new-privileges:true`, and health check at `http://127.0.0.1:8000/health`.
+- **Live Map, Real-Time SSE & Graceful Shutdown:** Built-in Leaflet map at `/`, low-latency SSE streaming at `/v2/stream/{lat}/{lon}/{nm}?interval=1` (ADSBx v2 format) and `/v1/stream/nearby` (waking instantly on fresh rolling fixes plus predicted ticks in between), `exec uvicorn` PID 1 with `STOPSIGNAL SIGTERM`, non-root `USER app`, `no-new-privileges:true`, and health check at `http://127.0.0.1:8000/health`.
 
 ## Quick Start
 
