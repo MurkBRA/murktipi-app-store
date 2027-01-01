@@ -92,6 +92,8 @@ jobs:
           assert d['query_mode'] == 'rolling', d
           assert d['rolling']['enabled'] is True, d
           assert d['rolling']['poll_interval_seconds'] == 5.0, d
+          assert d['rolling']['predictor']['enabled'] is True, d
+          assert d['rolling']['predictor']['max_predict_seconds'] == 20.0, d
           assert d['rolling']['idle_ttl_seconds'] == 60.0, d
           assert d['rolling']['active_regions'] == 0, d
           names = {p['name'] for p in d['providers']}

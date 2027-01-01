@@ -214,6 +214,7 @@ def _load_freeflight_modules(pkg_dir: Path):
             spec.loader.exec_module(mod)
             return mod
 
+        predictor_mod = _load_file("freeflight.predictor", "predictor.py")
         readsb_mod = _load_file("freeflight.providers.readsb", "providers_readsb.py")
         prov_init_mod = _load_file("freeflight.providers", "providers_init.py", is_package=True)
         config_mod = _load_file("freeflight.config", "config.py")
@@ -224,6 +225,7 @@ def _load_freeflight_modules(pkg_dir: Path):
             core=core_mod,
             models=models_mod,
             base=base_mod,
+            predictor=predictor_mod,
             readsb=readsb_mod,
             providers_init=prov_init_mod,
         )
@@ -282,10 +284,10 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert config["available"] is True
     assert config["dynamic_config"] is True
     assert config["exposable"] is True
-    assert config["version"] == "1.0.2"
+    assert config["version"] == "1.0.3"
     assert config["version"] != "latest"
     assert re.match(r"^\d+\.\d+\.\d+$", config["version"])
-    assert config["tipi_version"] >= 3
+    assert config["tipi_version"] >= 4
     assert set(config["categories"]) == {"utilities", "network", "automation", "ai"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/Ethos6/free-flight-api"
@@ -305,6 +307,10 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
         "FREEFLIGHT_ROLLING_INTERVAL",
         "FREEFLIGHT_ROLLING_STALE_TTL",
         "FREEFLIGHT_ROLLING_IDLE_TTL",
+        "FREEFLIGHT_PREDICT",
+        "FREEFLIGHT_PREDICT_MAX_S",
+        "FREEFLIGHT_PREDICT_BLEND_S",
+        "FREEFLIGHT_PREDICT_TURN_DECAY_S",
         "FREEFLIGHT_WORLD_TTL",
         "FREEFLIGHT_TIMEOUT",
         "FREEFLIGHT_PHOTOS",
@@ -342,6 +348,14 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert fields["FREEFLIGHT_ROLLING_STALE_TTL"]["required"] is False
     assert fields["FREEFLIGHT_ROLLING_IDLE_TTL"]["type"] == "number"
     assert fields["FREEFLIGHT_ROLLING_IDLE_TTL"]["default"] == 60
+    assert fields["FREEFLIGHT_PREDICT"]["default"] == "true"
+    assert [opt["value"] for opt in fields["FREEFLIGHT_PREDICT"]["options"]] == ["true", "false"]
+    assert fields["FREEFLIGHT_PREDICT_MAX_S"]["type"] == "number"
+    assert fields["FREEFLIGHT_PREDICT_MAX_S"]["default"] == 20
+    assert fields["FREEFLIGHT_PREDICT_BLEND_S"]["type"] == "number"
+    assert fields["FREEFLIGHT_PREDICT_BLEND_S"]["default"] == 2.0
+    assert fields["FREEFLIGHT_PREDICT_TURN_DECAY_S"]["type"] == "number"
+    assert fields["FREEFLIGHT_PREDICT_TURN_DECAY_S"]["default"] == 12
     assert fields["FREEFLIGHT_TIMEOUT"]["type"] == "number"
     assert fields["FREEFLIGHT_TIMEOUT"]["default"] == 6
     assert fields["FREEFLIGHT_PHOTOS"]["default"] == "true"
@@ -387,6 +401,10 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
         "FREEFLIGHT_ROLLING_INTERVAL=${FREEFLIGHT_ROLLING_INTERVAL:-5}",
         "FREEFLIGHT_ROLLING_STALE_TTL=${FREEFLIGHT_ROLLING_STALE_TTL:-}",
         "FREEFLIGHT_ROLLING_IDLE_TTL=${FREEFLIGHT_ROLLING_IDLE_TTL:-60}",
+        "FREEFLIGHT_PREDICT=${FREEFLIGHT_PREDICT:-true}",
+        "FREEFLIGHT_PREDICT_MAX_S=${FREEFLIGHT_PREDICT_MAX_S:-20}",
+        "FREEFLIGHT_PREDICT_BLEND_S=${FREEFLIGHT_PREDICT_BLEND_S:-2.0}",
+        "FREEFLIGHT_PREDICT_TURN_DECAY_S=${FREEFLIGHT_PREDICT_TURN_DECAY_S:-12}",
         "FREEFLIGHT_WORLD_TTL=${FREEFLIGHT_WORLD_TTL:-}",
         "FREEFLIGHT_TIMEOUT=${FREEFLIGHT_TIMEOUT:-6}",
         "FREEFLIGHT_PHOTOS=${FREEFLIGHT_PHOTOS:-true}",
@@ -416,7 +434,7 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
     assert "USER app" in df_text
 
     # Verify all patched Python modules compile cleanly
-    for py_name in ("config.py", "core.py", "providers_init.py", "providers_readsb.py"):
+    for py_name in ("config.py", "core.py", "predictor.py", "providers_init.py", "providers_readsb.py"):
         py_compile.compile(str(pkg_dir / py_name), doraise=True)
 
     readsb_text = (pkg_dir / "providers_readsb.py").read_text(encoding="utf-8")
@@ -441,6 +459,7 @@ def test_free_flight_api_description_documents_usage_and_vars(apps_dir, get_app_
     assert "AvioADSB" in desc_text
     assert "rolling" in desc_text
     assert "round_robin" in desc_text
+    assert "FREEFLIGHT_PREDICT" in desc_text
     for field in config["form_fields"]:
         assert f"`{field['env_variable']}`" in desc_text
 
@@ -717,3 +736,182 @@ def test_rolling_cold_start_coalescing_eviction_and_empty_ttl(repo_root):
         assert ff_shut._worker_task is None
 
     asyncio.run(scenario())
+
+
+def test_predictor_straight_turn_mcp_and_honest_seen_pos(repo_root):
+    import math
+
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+    pred_mod = ff_mod.predictor
+    MotionHint = pred_mod.MotionHint
+
+    # Parse hints cleanly without breaking Aircraft schema
+    parsed_ac, hints = ff_mod.readsb.parse_readsb_with_hints(
+        {
+            "ac": [
+                {
+                    "hex": "e49388",
+                    "lat": -16.788,
+                    "lon": -49.354,
+                    "alt_baro": 8875,
+                    "baro_rate": -1472,
+                    "gs": 292.1,
+                    "track": 334.2,
+                    "t": "A20N",
+                    "category": "A3",
+                    "nav_heading": 350.0,
+                    "nav_altitude_mcp": 8800,
+                    "roll": 20.0,
+                    "seen_pos": 1.0,
+                },
+                {
+                    "hex": "bad001",
+                    "lat": -16.6,
+                    "lon": -49.2,
+                    "roll": float("nan"),
+                    "track_rate": float("inf"),
+                    "nav_altitude_mcp": 999999,
+                },
+            ]
+        },
+        "flyitalyadsb",
+    )
+    assert len(parsed_ac) == 2
+    assert "e49388" in hints
+    assert hints["e49388"].nav_heading_deg == 350.0
+    assert hints["e49388"].nav_alt_ft == 8800.0
+    assert hints["e49388"].roll_deg == 20.0
+    assert "bad001" not in hints
+
+    # Straight north flight: 360 kt = 185.2 m/s; in 5s = 0.926 km north.
+    p = pred_mod.KinematicPredictor(max_predict_s=20.0, blend_s=2.0, turn_decay_s=12.0)
+    t0 = 1000.0
+    ac_n = Aircraft(hex="aaa001", lat=-16.60, lon=-49.20, altitude_ft=10000, ground_speed_kt=360.0, track=0.0, seen_pos_s=0.0, category="A3")
+    p.ingest([ac_n], {}, t0)
+    res5 = p.predict([ac_n], t0, t0 + 5.0)[0]
+    dist_km = pred_mod.approx_dist_km(-16.60, -49.20, res5.lat, res5.lon)
+    assert 0.90 <= dist_km <= 0.95
+    assert res5.seen_pos_s == 5.0
+
+    # Horizon cap: at t0 + 40s, position freezes at max_predict_s=20s while seen_pos_s stays honest (40.0).
+    res20 = p.predict([ac_n], t0, t0 + 20.0)[0]
+    res40 = p.predict([ac_n], t0, t0 + 40.0)[0]
+    assert res40.lat == res20.lat and res40.lon == res20.lon
+    assert res40.seen_pos_s == 40.0
+
+    # Coordinated turn via roll + nav_altitude_mcp capture (20 deg bank @ 292 kt over 11s with 12s decay ~ +9.8 deg).
+    p2 = pred_mod.KinematicPredictor(max_predict_s=20.0, blend_s=2.0, turn_decay_s=12.0)
+    ac_app = parsed_ac[0]
+    p2.ingest([ac_app], hints, t0)
+    res_app = p2.predict([ac_app], t0, t0 + 10.0)[0]
+    assert res_app.altitude_ft == 8800  # captured MCP instead of diving below 8800
+    assert 342.0 <= res_app.track <= 346.0  # matches coordinated turn physics
+    assert res_app.seen_pos_s == 11.0  # honest age (1.0 initial + 10.0 elapsed)
+
+    # nav_heading capture: clamps cleanly at target heading with zero overshoot.
+    p2_cap = pred_mod.KinematicPredictor(max_predict_s=20.0, blend_s=2.0, turn_decay_s=12.0)
+    p2_cap.ingest([ac_app], {"e49388": MotionHint(roll_deg=25.0, nav_heading_deg=340.0, nav_alt_ft=8800)}, t0)
+    assert p2_cap.predict([ac_app], t0, t0 + 15.0)[0].track == 340.0
+
+    # Turning aircraft with no nav_heading rolls out smoothly (decays, never infinite donut).
+    p3 = pred_mod.KinematicPredictor(max_predict_s=30.0, turn_decay_s=12.0)
+    ac_turn = Aircraft(hex="trn001", lat=-16.60, lon=-49.20, altitude_ft=5000, ground_speed_kt=180.0, track=350.0, seen_pos_s=0.0, category="A3")
+    p3.ingest([ac_turn], {"trn001": MotionHint(track_rate_dps=3.0)}, t0)
+    r_turn = p3.predict([ac_turn], t0, t0 + 5.0)[0]
+    # Wraps cleanly across 360 -> 0..10 deg!
+    assert 0.0 <= r_turn.track <= 10.0
+    assert not math.isnan(r_turn.lat) and not math.isnan(r_turn.lon)
+
+    # Descent floor: never dives below 0 ft.
+    p4 = pred_mod.KinematicPredictor(max_predict_s=20.0)
+    ac_low = Aircraft(hex="low001", lat=-16.60, lon=-49.20, altitude_ft=50, ground_speed_kt=130.0, track=90.0, vertical_rate_fpm=-1200, seen_pos_s=0.0, category="A3")
+    p4.ingest([ac_low], {}, t0)
+    assert p4.predict([ac_low], t0, t0 + 10.0)[0].altitude_ft == 0
+
+
+def test_predictor_safety_guards_out_of_order_outliers_envelopes_and_wrap(repo_root):
+    ff_mod = _load_freeflight_modules(repo_root / "packages" / "free-flight-api")
+    Aircraft = ff_mod.models.Aircraft
+    pred_mod = ff_mod.predictor
+
+    p = pred_mod.KinematicPredictor(max_predict_s=20.0, blend_s=2.0, max_tracks=3, track_ttl_s=30.0)
+    t0 = 2000.0
+
+    # 1. Out-of-order older fix rejected (does not pull aircraft backward).
+    ac_new = Aircraft(hex="ooo001", lat=-16.60, lon=-49.20, altitude_ft=10000, ground_speed_kt=240.0, track=0.0, seen_pos_s=1.0, category="A3")
+    p.ingest([ac_new], {}, t0)
+    ac_old = Aircraft(hex="ooo001", lat=-16.70, lon=-49.20, altitude_ft=9500, ground_speed_kt=240.0, track=0.0, seen_pos_s=10.0, category="A3")
+    p.ingest([ac_old], {}, t0 + 1.0)
+    assert p._tracks["ooo001"].fix_lat == -16.60
+
+    # 2. Single-sample MLAT spike rejected; 2nd consistent fix accepted!
+    spike = Aircraft(hex="ooo001", lat=-16.10, lon=-49.20, altitude_ft=10000, ground_speed_kt=240.0, track=0.0, seen_pos_s=0.0, category="A3")
+    p.ingest([spike], {}, t0 + 2.0)
+    assert p.outliers_rejected == 1
+    assert p._tracks["ooo001"].fix_lat == -16.60
+    confirm_shift = Aircraft(hex="ooo001", lat=-16.095, lon=-49.20, altitude_ft=10000, ground_speed_kt=240.0, track=0.0, seen_pos_s=0.0, category="A3")
+    p.ingest([confirm_shift], {}, t0 + 4.0)
+    assert p._tracks["ooo001"].fix_lat == -16.095
+
+    # 3. Class speed envelope caps C172 (light) <= 260 kt even under huge accel.
+    p_env = pred_mod.KinematicPredictor(max_predict_s=20.0)
+    c172 = Aircraft(hex="lit001", lat=-16.60, lon=-49.20, altitude_ft=4000, ground_speed_kt=258.0, track=90.0, seen_pos_s=0.0, type="C172", category="A1")
+    p_env.ingest([c172], {}, t0)
+    p_env._tracks["lit001"].accel_ktps = 20.0
+    assert p_env.predict([c172], t0, t0 + 10.0)[0].ground_speed_kt <= 260.0
+
+    # 4. Helicopter hovering at 0 kt stays stationary; ground < 5 kt stays stationary; air->ground resets residual.
+    heli = Aircraft(hex="hel001", lat=-16.60, lon=-49.20, altitude_ft=800, ground_speed_kt=0.0, track=45.0, seen_pos_s=0.0, type="H135", category="A7")
+    p_env.ingest([heli], {}, t0)
+    h_pred = p_env.predict([heli], t0, t0 + 10.0)[0]
+    assert h_pred.lat == -16.60 and h_pred.lon == -49.20
+    air = Aircraft(hex="grd001", lat=-16.60, lon=-49.20, altitude_ft=100, ground_speed_kt=120.0, track=90.0, vertical_rate_fpm=-700, on_ground=False, seen_pos_s=0.0, category="A3")
+    p_env.ingest([air], {}, t0)
+    gnd = Aircraft(hex="grd001", lat=-16.60, lon=-49.199, altitude_ft=0, ground_speed_kt=3.0, track=90.0, vertical_rate_fpm=0, on_ground=True, seen_pos_s=0.0, category="A3")
+    p_env.ingest([gnd], {}, t0 + 3.0)
+    st_g = p_env._tracks["grd001"]
+    assert st_g.on_ground is True and st_g.omega_dps == 0.0 and st_g.err_n_km == 0.0
+
+    # 5. Antimeridian wrap (+179.99 east -> negative lon in [-180, 180]).
+    am = Aircraft(hex="ant001", lat=0.0, lon=179.99, altitude_ft=35000, ground_speed_kt=500.0, track=90.0, seen_pos_s=0.0, category="A5")
+    p_env.ingest([am], {}, t0)
+    am_pred = p_env.predict([am], t0, t0 + 15.0)[0]
+    assert -180.0 <= am_pred.lon < -179.0
+
+    # 6. Smooth reconciliation: zero jump at confirmation moment, converges within blend_s.
+    p_rec = pred_mod.KinematicPredictor(max_predict_s=20.0, blend_s=2.0)
+    r1 = Aircraft(hex="rec001", lat=-16.60, lon=-49.20, altitude_ft=10000, ground_speed_kt=300.0, track=0.0, seen_pos_s=0.0, category="A3")
+    p_rec.ingest([r1], {}, t0)
+    before = p_rec.predict([r1], t0, t0 + 5.0)[0]
+    r2 = Aircraft(hex="rec001", lat=-16.59, lon=-49.198, altitude_ft=10000, ground_speed_kt=300.0, track=0.0, seen_pos_s=0.0, category="A3")
+    p_rec.ingest([r2], {}, t0 + 5.0)
+    right_after = p_rec.predict([r2], t0 + 5.0, t0 + 5.0)[0]
+    assert pred_mod.approx_dist_km(before.lat, before.lon, right_after.lat, right_after.lon) < 0.01
+    settled = p_rec.predict([r2], t0 + 5.0, t0 + 7.5)[0]
+    assert settled.lon > -49.199
+
+    # 7. Memory bound (max_tracks=3) evicts oldest tracks cleanly.
+    for i in range(5):
+        p.ingest([Aircraft(hex=f"cap00{i}", lat=-16.6, lon=-49.2, seen_pos_s=0.0)], {}, t0 + 10.0 + i)
+    assert p.active_tracks <= 3
+
+    # 8. FREEFLIGHT_PREDICT=false disables prediction cleanly while still aging seen_pos_s.
+    async def scenario_disabled():
+        ac0 = Aircraft(hex="dis001", lat=-16.60, lon=-49.20, ground_speed_kt=360.0, track=0.0, seen_pos_s=1.0, provider="adsb.fi", providers=["adsb.fi"])
+        settings = ff_mod.config.Settings(query_mode="rolling", rolling_interval=10.0, predict_enabled=False, opensky_enabled=False)
+        async with ff_mod.core.FreeFlight(settings=settings, providers=[], opensky=None) as ff:
+            now = time.monotonic()
+            reg = ff_mod.core._RollingRegion(key="k", lat=-16.5, lon=-49.25, radius=50, last_access=now)
+            reg.slices["adsb.fi"] = ff_mod.core._ProviderSlice(
+                aircraft=[ac0],
+                fetched_at=now - 5.0,
+                wall_ts=time.time() - 5.0,
+                report=ff_mod.models.ProviderReport(name="adsb.fi", ok=True, aircraft=1),
+            )
+            res = ff._materialize_region(reg, now, cached=True)
+            assert res.aircraft[0].lat == -16.60
+            assert 5.9 <= res.aircraft[0].seen_pos_s <= 6.1
+            assert ff.status()["rolling"]["predictor"]["enabled"] is False
+
+    asyncio.run(scenario_disabled())

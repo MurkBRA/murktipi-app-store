@@ -25,6 +25,7 @@ from . import __version__
 from .config import Settings
 from .enrich import Enricher, TTLCache
 from .models import Aircraft, FlightsResponse, ProviderReport
+from .predictor import KinematicPredictor, MotionHint
 from .providers import (
     READSB_PROVIDERS,
     AdsbFi,
@@ -56,6 +57,7 @@ class _ProviderSlice:
     fetched_at: float  # time.monotonic()
     wall_ts: float  # time.time()
     report: ProviderReport
+    hints: dict[str, MotionHint] = field(default_factory=dict)
 
 
 @dataclass
@@ -71,6 +73,12 @@ class _RollingRegion:
     last_reports: dict[str, ProviderReport] = field(default_factory=dict)
     last_error: str | None = None
     primed: bool = False
+    dirty: bool = True
+    merged_aircraft: list[Aircraft] = field(default_factory=list)
+    merged_base_mono: float = 0.0
+    merged_wall_ts: float = 0.0
+    merged_hints: dict[str, MotionHint] = field(default_factory=dict)
+    predictor: KinematicPredictor | None = None
 
 
 def _build_provider(name: str, settings: Settings) -> Provider | None:
@@ -365,8 +373,48 @@ class FreeFlight:
 
     def _prune_expired_slices(self, region: _RollingRegion, now: float, stale_ttl: float) -> None:
         expired = [name for name, sl in region.slices.items() if (now - sl.fetched_at) > stale_ttl]
-        for name in expired:
-            region.slices.pop(name, None)
+        if expired:
+            for name in expired:
+                region.slices.pop(name, None)
+            region.dirty = True
+
+    def _new_predictor(self) -> KinematicPredictor:
+        s = self.settings
+        return KinematicPredictor(
+            enabled=s.predict_enabled,
+            max_predict_s=s.predict_max_s,
+            blend_s=s.predict_blend_s,
+            turn_decay_s=s.predict_turn_decay_s,
+        )
+
+    def _rebuild_merged_cache(self, region: _RollingRegion, now: float) -> None:
+        """Recompute merged aircraft snapshot only when slices change or expire (zero hot-path model_dump)."""
+        fresh_slices = sorted(region.slices.values(), key=lambda sl: sl.fetched_at)
+        aged_lists: list[list[Aircraft]] = []
+        merged_hints: dict[str, MotionHint] = {}
+        latest_wall = 0.0
+        for sl in fresh_slices:
+            age = max(0.0, now - sl.fetched_at)
+            latest_wall = max(latest_wall, sl.wall_ts)
+            if sl.hints:
+                merged_hints.update(sl.hints)
+            if age > 0:
+                aged_lists.append(
+                    [
+                        a.model_copy(update={"seen_pos_s": round(a.seen_pos_s + age, 1)}) if a.seen_pos_s is not None else a
+                        for a in sl.aircraft
+                    ]
+                )
+            else:
+                aged_lists.append(sl.aircraft)
+        region.merged_aircraft = merge_aircraft(aged_lists)
+        region.merged_base_mono = now
+        region.merged_wall_ts = latest_wall or time.time()
+        region.merged_hints = merged_hints
+        region.dirty = False
+        if region.predictor is None:
+            region.predictor = self._new_predictor()
+        region.predictor.ingest(region.merged_aircraft, merged_hints, now)
 
     def _provider_rolling_ready(self, p: Provider, now: float) -> bool:
         if not p.available():
@@ -381,30 +429,26 @@ class FreeFlight:
     def _materialize_region(self, region: _RollingRegion, now: float, *, cached: bool) -> FlightsResponse:
         stale_ttl = self._effective_stale_ttl()
         self._prune_expired_slices(region, now, stale_ttl)
-        # Oldest -> newest so merge_aircraft breaks ties and all-None seen_pos_s toward the newer slice.
-        fresh_slices = sorted(region.slices.values(), key=lambda sl: sl.fetched_at)
-        aged_lists: list[list[Aircraft]] = []
-        latest_wall = 0.0
-        for sl in fresh_slices:
-            age = max(0.0, now - sl.fetched_at)
-            latest_wall = max(latest_wall, sl.wall_ts)
+        if region.dirty:
+            self._rebuild_merged_cache(region, now)
+        if region.predictor is not None and self.settings.predict_enabled:
+            aircraft = region.predictor.predict(region.merged_aircraft, region.merged_base_mono, now)
+        else:
+            age = max(0.0, now - region.merged_base_mono)
             if age > 0:
-                aged_lists.append(
-                    [
-                        a.model_copy(update={"seen_pos_s": round(a.seen_pos_s + age, 1)}) if a.seen_pos_s is not None else a
-                        for a in sl.aircraft
-                    ]
-                )
+                aircraft = [
+                    a.model_copy(update={"seen_pos_s": round(a.seen_pos_s + age, 1)}) if a.seen_pos_s is not None else a
+                    for a in region.merged_aircraft
+                ]
             else:
-                aged_lists.append(sl.aircraft)
-        aircraft = merge_aircraft(aged_lists)
+                aircraft = region.merged_aircraft
         reports = list(region.last_reports.values())
         return FlightsResponse(
             count=len(aircraft),
             aircraft=aircraft,
             providers=reports,
             cached=cached,
-            timestamp=latest_wall or time.time(),
+            timestamp=region.merged_wall_ts or time.time(),
         )
 
     async def _refresh_region_once(self, region: _RollingRegion) -> bool:
@@ -449,10 +493,21 @@ class FreeFlight:
             if rep.ok:
                 now_mono = time.monotonic()
                 now_wall = time.time()
-                region.slices[p.name] = _ProviderSlice(aircraft=res, fetched_at=now_mono, wall_ts=now_wall, report=rep)
+                hints = getattr(p, "last_motion_hints", None) or {}
+                if hasattr(p, "last_motion_hints"):
+                    p.last_motion_hints = {}
+                region.slices[p.name] = _ProviderSlice(
+                    aircraft=res,
+                    fetched_at=now_mono,
+                    wall_ts=now_wall,
+                    report=rep,
+                    hints=dict(hints),
+                )
+                region.dirty = True
                 region.primed = True
                 region.last_error = None
                 self._rolling_last_error = None
+                self._rebuild_merged_cache(region, now_mono)
                 return True
 
         has_soft_paced_primary = any(p.available() and not self._provider_rolling_ready(p, now) for p in primaries)
@@ -472,10 +527,21 @@ class FreeFlight:
                 if rep.ok:
                     now_mono = time.monotonic()
                     now_wall = time.time()
-                    region.slices[p.name] = _ProviderSlice(aircraft=res, fetched_at=now_mono, wall_ts=now_wall, report=rep)
+                    hints = getattr(p, "last_motion_hints", None) or {}
+                    if hasattr(p, "last_motion_hints"):
+                        p.last_motion_hints = {}
+                    region.slices[p.name] = _ProviderSlice(
+                        aircraft=res,
+                        fetched_at=now_mono,
+                        wall_ts=now_wall,
+                        report=rep,
+                        hints=dict(hints),
+                    )
+                    region.dirty = True
                     region.primed = True
                     region.last_error = None
                     self._rolling_last_error = None
+                    self._rebuild_merged_cache(region, now_mono)
                     return True
 
         if not ready_primary and has_soft_paced_primary:
@@ -517,9 +583,11 @@ class FreeFlight:
                     candidates,
                     key=lambda r: (r.last_tick_at, r.last_access),
                 )
+                tick_started = time.monotonic()
                 await self._refresh_region_once(region)
-                # Sleep *after* finishing so slow timeouts never cause catch-up request bursts.
-                await asyncio.sleep(self.settings.rolling_interval)
+                # Anchor next tick to tick_started to eliminate drift, with a 0.2s floor anti-burst guard.
+                elapsed = time.monotonic() - tick_started
+                await asyncio.sleep(max(0.2, self.settings.rolling_interval - elapsed))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - keep the background harvester alive
@@ -571,13 +639,31 @@ class FreeFlight:
         now = time.monotonic()
         stale_ttl = self._effective_stale_ttl()
         regions_info = []
+        active_tracks = 0
+        fixes_ingested = 0
+        predictions_served = 0
+        outliers_rejected = 0
+        err_samples: list[float] = []
+        last_err: float | None = None
         for reg in self._rolling_regions.values():
-            fresh = [name for name, sl in reg.slices.items() if (now - sl.fetched_at) <= stale_ttl]
-            merged = self._materialize_region(reg, now, cached=True) if fresh else None
+            self._prune_expired_slices(reg, now, stale_ttl)
+            fresh = [name for name in reg.slices]
+            if fresh and reg.dirty:
+                self._rebuild_merged_cache(reg, now)
+            if reg.predictor is not None:
+                ps = reg.predictor.stats()
+                active_tracks += ps["active_tracks"]
+                fixes_ingested += ps["fixes_ingested"]
+                predictions_served += ps["predictions_served"]
+                outliers_rejected += ps["outliers_rejected"]
+                if ps["mean_error_m"] is not None:
+                    err_samples.append(ps["mean_error_m"])
+                if ps["last_error_m"] is not None:
+                    last_err = ps["last_error_m"]
             regions_info.append(
                 {
                     "key": reg.key,
-                    "aircraft": merged.count if merged else 0,
+                    "aircraft": len(reg.merged_aircraft) if fresh else 0,
                     "fresh_providers": sorted(fresh),
                     "idle_age_s": round(max(0.0, now - reg.last_access), 1),
                     "last_refresh_age_s": round(max(0.0, now - reg.last_tick_at), 1) if reg.last_tick_at else None,
@@ -596,6 +682,18 @@ class FreeFlight:
             "last_tick_age_s": round(max(0.0, now - self._last_global_tick), 1) if self._last_global_tick else None,
             "last_error": self._rolling_last_error,
             "worker_running": bool(self._worker_task and not self._worker_task.done()),
+            "predictor": {
+                "enabled": self.settings.predict_enabled,
+                "max_predict_seconds": self.settings.predict_max_s,
+                "blend_seconds": self.settings.predict_blend_s,
+                "turn_decay_seconds": self.settings.predict_turn_decay_s,
+                "active_tracks": active_tracks,
+                "fixes_ingested": fixes_ingested,
+                "predictions_served": predictions_served,
+                "outliers_rejected": outliers_rejected,
+                "mean_error_m": round(sum(err_samples) / len(err_samples), 1) if err_samples else None,
+                "last_error_m": last_err,
+            },
             "regions": regions_info,
         }
 

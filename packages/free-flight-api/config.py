@@ -55,6 +55,11 @@ class Settings:
     rolling_stale_ttl: float | None = None
     rolling_idle_ttl: float = 60.0
     rolling_max_regions: int = 64
+    # Real-time CTR kinematic prediction & reconciliation settings (used in rolling mode)
+    predict_enabled: bool = True
+    predict_max_s: float = 20.0
+    predict_blend_s: float = 2.0
+    predict_turn_decay_s: float = 12.0
     # World snapshot refresh (seconds). Default depends on OpenSky credentials.
     world_ttl: float | None = None
     enrich_ttl: float = 86400.0
@@ -89,6 +94,10 @@ class Settings:
             rolling_stale_ttl=_num("FREEFLIGHT_ROLLING_STALE_TTL", 0) or None,
             rolling_idle_ttl=max(10.0, _num("FREEFLIGHT_ROLLING_IDLE_TTL", 60)),
             rolling_max_regions=max(1, int(_num("FREEFLIGHT_ROLLING_MAX_REGIONS", 64))),
+            predict_enabled=os.getenv("FREEFLIGHT_PREDICT", "true").lower() not in ("0", "false", "no"),
+            predict_max_s=max(1.0, min(60.0, _num("FREEFLIGHT_PREDICT_MAX_S", 20))),
+            predict_blend_s=max(0.0, min(10.0, _num("FREEFLIGHT_PREDICT_BLEND_S", 2.0))),
+            predict_turn_decay_s=max(1.0, min(60.0, _num("FREEFLIGHT_PREDICT_TURN_DECAY_S", 12))),
             world_ttl=_num("FREEFLIGHT_WORLD_TTL", 0) or None,
             enrich_ttl=_num("FREEFLIGHT_ENRICH_TTL", 86400),
             timeout=_num("FREEFLIGHT_TIMEOUT", 6),

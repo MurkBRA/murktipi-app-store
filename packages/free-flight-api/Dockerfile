@@ -2,7 +2,7 @@ FROM ghcr.io/ethos6/free-flight-api:1.0.0@sha256:3f1937f00c9a93e876b944ae2cc765f
 
 USER root
 
-COPY --chown=app:app config.py core.py /tmp/ff_patch/
+COPY --chown=app:app config.py core.py predictor.py /tmp/ff_patch/
 COPY --chown=app:app providers_init.py providers_readsb.py /tmp/ff_patch/
 
 RUN set -eu; \
@@ -12,14 +12,15 @@ RUN set -eu; \
         if [ -d "$dir" ]; then \
             cp /tmp/ff_patch/config.py "$dir/config.py"; \
             cp /tmp/ff_patch/core.py "$dir/core.py"; \
+            cp /tmp/ff_patch/predictor.py "$dir/predictor.py"; \
             cp /tmp/ff_patch/providers_init.py "$dir/providers/__init__.py"; \
             cp /tmp/ff_patch/providers_readsb.py "$dir/providers/readsb.py"; \
-            chown app:app "$dir/config.py" "$dir/core.py" "$dir/providers/__init__.py" "$dir/providers/readsb.py"; \
+            chown app:app "$dir/config.py" "$dir/core.py" "$dir/predictor.py" "$dir/providers/__init__.py" "$dir/providers/readsb.py"; \
         fi; \
     done; \
     rm -rf /tmp/ff_patch; \
     python -m compileall -q /app/freeflight; \
-    python -c "from freeflight.core import FreeFlight; ff = FreeFlight(); assert set(ff.providers) >= {'adsb.fi', 'flyitalyadsb', 'adsb.lol', 'avioadsb', 'airplanes.live'}, ff.providers"
+    python -c "from freeflight.core import FreeFlight; from freeflight.predictor import KinematicPredictor; ff = FreeFlight(); assert set(ff.providers) >= {'adsb.fi', 'flyitalyadsb', 'adsb.lol', 'avioadsb', 'airplanes.live'}, ff.providers; assert ff.settings.predict_enabled is True"
 
 USER app
 

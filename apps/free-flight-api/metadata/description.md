@@ -1,6 +1,6 @@
 # FreeFlight API
 
-**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.2` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
+**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.3` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
 
 ## Features
 
@@ -16,6 +16,7 @@
   - `round_robin`: Queries **one** healthy primary provider per cache refresh, rotating evenly across providers and failing over immediately on errors.
   - `merge`: Queries all healthy primary providers in parallel and merges records by ICAO hex.
   - `fast`: Queries primary providers sequentially in priority order, stopping at the first valid response.
+- **Real-Time CTR Kinematic Prediction (`FREEFLIGHT_PREDICT`):** Smoothly advances aircraft along straight or curved paths between staggered `5s` rolling polls using per-class speed/turn/bank/acceleration envelopes, `nav_heading` and `nav_altitude_mcp` target capture for airport approaches, out-of-order and MLAT outlier rejection, a hard `FREEFLIGHT_PREDICT_MAX_S` horizon cap, and exponential residual reconciliation when real fixes confirm or correct tracks (keeping `seen_pos` honest).
 - **Grid Cache & Drop-In Compatibility:** Snaps nearby requests onto a shared cache grid (`FREEFLIGHT_CACHE_TTL`, default `5s`), serving OpenSky (`/api/states/all`) and ADSBExchange v2 (`/v2/point/{lat}/{lon}/{nm}`, `/v2/hex/`, `/v2/callsign/`, `/v2/reg/`, `/v2/type/`, `/v2/mil`, `/v2/sqk/`) endpoints ready for **RadarMASH** and `tar1090`-style clients.
 - **Live Map, Enrichment & Graceful Shutdown:** Built-in Leaflet map at `/`, SSE streaming at `/v1/stream/nearby`, `exec uvicorn` PID 1 with `STOPSIGNAL SIGTERM`, non-root `USER app`, `no-new-privileges:true`, and health check at `http://127.0.0.1:8000/health`.
 
@@ -45,6 +46,10 @@
 | `FREEFLIGHT_ROLLING_INTERVAL` | Global interval in seconds between staggered provider requests (`rolling`) | `5` |
 | `FREEFLIGHT_ROLLING_STALE_TTL` | Optional max age in seconds for a provider slice in `rolling` mode | *(auto: 45–180s)* |
 | `FREEFLIGHT_ROLLING_IDLE_TTL` | Seconds without client polls before pausing a region in `rolling` mode | `60` |
+| `FREEFLIGHT_PREDICT` | Enable real-time CTR trajectory prediction in `rolling` mode (`true` or `false`) | `true` |
+| `FREEFLIGHT_PREDICT_MAX_S` | Maximum prediction horizon in seconds without a real fix | `20` |
+| `FREEFLIGHT_PREDICT_BLEND_S` | Smooth residual reconciliation duration in seconds | `2.0` |
+| `FREEFLIGHT_PREDICT_TURN_DECAY_S` | Exponential turn-rate decay constant in seconds | `12` |
 | `FREEFLIGHT_WORLD_TTL` | Optional OpenSky world snapshot refresh interval in seconds | *(auto: 900s / 90s)* |
 | `FREEFLIGHT_TIMEOUT` | Upstream request timeout in seconds | `6` |
 | `FREEFLIGHT_PHOTOS` | Fetch aircraft photos from planespotters.net (`true` or `false`) | `true` |

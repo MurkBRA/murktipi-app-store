@@ -69,7 +69,7 @@ Tracker:
 - REG-065: All Selkies-bundled custom packages must pin Selkies >= 2.3.1, install VA-API/Vulkan/NVIDIA EGL drivers with vainfo, expose NVIDIA_DRIVER_CAPABILITIES=all, handle /dev/dri supplementary groups, and use package-specific supervisor identifiers
 - REG-066: CI workflows must avoid SIGPIPE from `| grep -q/-iq/-qw` under `set -euo pipefail`, test every Go package in `ci.yml`, set `STOPSIGNAL SIGTERM` on every custom Dockerfile, enforce `MEM_LIMIT`/`SHM_SIZE` on browser composes, harden Zendriver token comparison/CI/Dependabot
 - REG-067: arr-mcp must use official pinned multi-arch ghcr.io/bardesss/arr-mcp:2.11.2 (no 'v' prefix, no custom package/workflow), expose port 6060 -> 6060 with exposable=true, persist /config, apply no-new-privileges:true, guard PUID/PGID/LOG_LEVEL with ${VAR:-default}, and probe 127.0.0.1:6060/healthz
-- REG-074: free-flight-api must pin extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.1 built on digest-pinned Ethos6/free-flight-api:1.0.0 with FlyItalyADSB (X-Api-Key + km), AvioADSB (90/day anonymous fallback), optional airplanes.live key, round_robin mode, STOPSIGNAL SIGTERM + exec uvicorn, masked keys, port 8095 -> 8000, and /health probe
+- REG-074: free-flight-api must pin extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.3 built on digest-pinned Ethos6/free-flight-api:1.0.0 with FlyItalyADSB (X-Api-Key + km + 9.0s rolling floor), AvioADSB (90/day anonymous fallback), optional airplanes.live key, staggered rolling mode (5s) with CTR kinematic predictor (FREEFLIGHT_PREDICT*, honest seen_pos, STOPSIGNAL SIGTERM + exec uvicorn), masked keys, port 8095 -> 8000, and /health probe
 """
 
 import re
@@ -2476,7 +2476,7 @@ def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_r
     assert re.match(r"^\d+\.\d+\.\d+$", version), f"[REG-074] Expected X.Y.Z tag (no 'v' prefix), got '{version}'"
     assert cfg.get("port") == 8095
     assert cfg.get("exposable") is True
-    assert cfg.get("tipi_version") >= 3
+    assert cfg.get("tipi_version") >= 4
 
     fields = {f["env_variable"]: f for f in cfg.get("form_fields", [])}
     for key_var in (
@@ -2491,6 +2491,10 @@ def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_r
     assert fields["FREEFLIGHT_CACHE_TTL"]["default"] == 5
     assert fields["FREEFLIGHT_ROLLING_INTERVAL"]["default"] == 5
     assert fields["FREEFLIGHT_ROLLING_IDLE_TTL"]["default"] == 60
+    assert fields["FREEFLIGHT_PREDICT"]["default"] == "true"
+    assert fields["FREEFLIGHT_PREDICT_MAX_S"]["default"] == 20
+    assert fields["FREEFLIGHT_PREDICT_BLEND_S"]["default"] == 2.0
+    assert fields["FREEFLIGHT_PREDICT_TURN_DECAY_S"]["default"] == 12
 
     services = compose["services"]
     assert list(services.keys()) == ["free-flight-api"]
@@ -2508,6 +2512,8 @@ def test_reg_074_free_flight_api_extended_image_providers_and_healthcheck(repo_r
     assert "ghcr.io/ethos6/free-flight-api:1.0.0@sha256:" in df_text
     assert "STOPSIGNAL SIGTERM" in df_text
     assert "exec uvicorn" in df_text
+    assert "predictor.py" in df_text
+    assert (repo_root / "packages" / "free-flight-api" / "predictor.py").exists()
     wf_text = (repo_root / ".github" / "workflows" / "docker-free-flight-api.yml").read_text(encoding="utf-8")
     assert "aquasecurity/trivy-action@" in wf_text
     assert "sbom: true" in wf_text and "provenance: mode=max" in wf_text

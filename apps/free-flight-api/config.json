@@ -5,11 +5,11 @@
   "port": 8095,
   "available": true,
   "categories": ["utilities", "network", "automation", "ai"],
-  "description": "Free, self-hosted live flight tracking API running the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.2 image (AMD64/ARM64), built on top of Ethos6/free-flight-api v1.0.0. Adds FlyItalyADSB (X-Api-Key + km conversion, 30 req/min pacing and monthly-safe rolling floor), AvioADSB (anonymous fallback capped at 90 req/day or primary with API key), optional AIRPLANES_LIVE_API_KEY support, and a staggered rolling-cache harvester mode alongside round_robin, merge, and fast modes with circuit breakers on 429/5xx errors. Includes a live Leaflet web map, OpenSky global snapshots, SSE streaming, OpenSky/ADSBExchange v2 drop-in endpoints (/v2/point/{lat}/{lon}/{nm} for RadarMASH), and an MCP server.",
+  "description": "Free, self-hosted live flight tracking API running the extended multi-arch ghcr.io/murkbra/free-flight-api:1.0.3 image (AMD64/ARM64), built on top of Ethos6/free-flight-api v1.0.0. Adds FlyItalyADSB (X-Api-Key + km conversion, 30 req/min pacing and monthly-safe rolling floor), AvioADSB (anonymous fallback capped at 90 req/day or primary with API key), optional AIRPLANES_LIVE_API_KEY support, staggered rolling-cache mode with a physics-bounded real-time CTR kinematic predictor (per-class speed/turn/bank/MCP/approach limits, outlier rejection, smooth residual reconciliation), and circuit breakers on 429/5xx errors. Includes a live Leaflet web map, OpenSky global snapshots, SSE streaming, OpenSky/ADSBExchange v2 drop-in endpoints (/v2/point/{lat}/{lon}/{nm} for RadarMASH), and an MCP server.",
   "short_desc": "Self-hosted multi-source ADS-B flight tracking API and proxy",
   "author": "Ethos6",
-  "tipi_version": 3,
-  "version": "1.0.2",
+  "tipi_version": 4,
+  "version": "1.0.3",
   "source": "https://github.com/Ethos6/free-flight-api",
   "website": "https://github.com/Ethos6/free-flight-api",
   "exposable": true,
@@ -118,6 +118,45 @@
       "placeholder": "60",
       "env_variable": "FREEFLIGHT_ROLLING_IDLE_TTL",
       "default": 60,
+      "required": false
+    },
+    {
+      "type": "text",
+      "label": "FREEFLIGHT_PREDICT",
+      "hint": "Enable real-time physics-bounded CTR trajectory prediction and smooth reconciliation between rolling updates (keeps seen_pos honest). Default: true.",
+      "env_variable": "FREEFLIGHT_PREDICT",
+      "default": "true",
+      "required": false,
+      "options": [
+        { "label": "true (Default)", "value": "true" },
+        { "label": "false", "value": "false" }
+      ]
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_PREDICT_MAX_S",
+      "hint": "Maximum prediction horizon in seconds without a fresh ADS-B fix before holding position. Default: 20.",
+      "placeholder": "20",
+      "env_variable": "FREEFLIGHT_PREDICT_MAX_S",
+      "default": 20,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_PREDICT_BLEND_S",
+      "hint": "Duration in seconds to smoothly blend prediction residuals when a real fix confirms or corrects a track. Default: 2.0.",
+      "placeholder": "2.0",
+      "env_variable": "FREEFLIGHT_PREDICT_BLEND_S",
+      "default": 2.0,
+      "required": false
+    },
+    {
+      "type": "number",
+      "label": "FREEFLIGHT_PREDICT_TURN_DECAY_S",
+      "hint": "Exponential turn-rate decay constant in seconds so turning aircraft roll out smoothly if signal drops. Default: 12.",
+      "placeholder": "12",
+      "env_variable": "FREEFLIGHT_PREDICT_TURN_DECAY_S",
+      "default": 12,
       "required": false
     },
     {

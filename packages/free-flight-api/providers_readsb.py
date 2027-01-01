@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 import httpx
 
 from ..models import Aircraft
+from ..predictor import MotionHint
 from .base import EMERGENCY_SQUAWKS, Provider, ProviderBusy, ProviderError, Unsupported, clean_callsign
 
 
@@ -36,15 +37,18 @@ def _source(t: str | None) -> str | None:
     return "other"
 
 
-def parse_readsb(data: dict[str, Any], provider: str) -> list[Aircraft]:
-    """Parse a readsb/ADSBx-v2 response ({"ac": [...]} or {"aircraft": [...]})."""
+def parse_readsb_with_hints(data: dict[str, Any], provider: str) -> tuple[list[Aircraft], dict[str, MotionHint]]:
+    """Parse a readsb/ADSBx-v2 response and extract optional kinematic hints without altering Aircraft."""
     records = data.get("ac")
     if records is None:
         records = data.get("aircraft")
     if records is None:
         raise ProviderError("unexpected response shape")
     out: list[Aircraft] = []
+    hints: dict[str, MotionHint] = {}
     for r in records or []:
+        if not isinstance(r, dict):
+            continue
         hex_ = str(r.get("hex", "")).lower().lstrip("~")
         lat, lon = _float(r.get("lat")), _float(r.get("lon"))
         if not hex_ or lat is None or lon is None:
@@ -85,7 +89,16 @@ def parse_readsb(data: dict[str, Any], provider: str) -> list[Aircraft]:
                 providers=[provider],
             ).fill_units()
         )
-    return out
+        hint = MotionHint.from_raw(r)
+        if hint is not None:
+            hints[hex_] = hint
+    return out, hints
+
+
+def parse_readsb(data: dict[str, Any], provider: str) -> list[Aircraft]:
+    """Parse a readsb/ADSBx-v2 response ({"ac": [...]} or {"aircraft": [...]})."""
+    aircraft, _hints = parse_readsb_with_hints(data, provider)
+    return aircraft
 
 
 class ReadsbProvider(Provider):
@@ -122,7 +135,9 @@ class ReadsbProvider(Provider):
         url = self.base + tmpl.format(**p)
         headers = self._headers()
         data = await self.get_json(client, url, headers=headers) if headers else await self.get_json(client, url)
-        return parse_readsb(data, self.name)
+        aircraft, hints = parse_readsb_with_hints(data, self.name)
+        self.last_motion_hints = hints
+        return aircraft
 
 
 class AdsbLol(ReadsbProvider):
@@ -224,7 +239,9 @@ class FlyItalyAdsb(ReadsbProvider):
             p = {**p, "radius_km": radius_km, "lat": round(p["lat"], 4), "lon": round(p["lon"], 4)}
         url = self.base + tmpl.format(**p)
         data = await self.get_json(client, url, headers=self._headers())
-        return parse_readsb(data, self.name)
+        aircraft, hints = parse_readsb_with_hints(data, self.name)
+        self.last_motion_hints = hints
+        return aircraft
 
 
 class AvioAdsb(ReadsbProvider):
@@ -295,4 +312,6 @@ class AvioAdsb(ReadsbProvider):
         url = self.base + tmpl.format(**p)
         headers = self._headers()
         data = await self.get_json(client, url, headers=headers) if headers else await self.get_json(client, url)
-        return parse_readsb(data, self.name)
+        aircraft, hints = parse_readsb_with_hints(data, self.name)
+        self.last_motion_hints = hints
+        return aircraft
