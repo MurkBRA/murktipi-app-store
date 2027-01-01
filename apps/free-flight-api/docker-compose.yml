@@ -3,7 +3,7 @@ x-runtipi:
 
 services:
   free-flight-api:
-    image: ghcr.io/murkbra/free-flight-api:1.0.5
+    image: ghcr.io/murkbra/free-flight-api:1.0.6
     container_name: "${CONTAINER_NAME:-free-flight-api}"
     restart: unless-stopped
     security_opt:

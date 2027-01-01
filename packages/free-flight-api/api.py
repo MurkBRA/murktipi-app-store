@@ -3,7 +3,9 @@
 import asyncio
 import json
 import re
+import struct
 import time
+import zlib
 from collections import OrderedDict, defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -38,6 +40,191 @@ class RateLimiter:
         if len(self.hits) > 50000:
             self.hits.clear()
         return w[1] <= self.per_minute
+
+
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
+def _unfilter_rows(raw: bytes, offset: int, w: int, h: int, bpp_bits: int) -> tuple[list[bytes], int]:
+    stride = (w * bpp_bits + 7) // 8
+    bpp = max(1, (bpp_bits + 7) // 8)
+    rows: list[bytes] = []
+    prev = bytes(stride)
+    for _ in range(h):
+        ftype = raw[offset]
+        offset += 1
+        src = raw[offset : offset + stride]
+        if len(src) != stride:
+            raise ValueError("truncated scanline")
+        offset += stride
+        if ftype == 0:
+            row = bytearray(src)
+        elif ftype == 1:
+            row = bytearray(src)
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:
+            row = bytearray((src[i] + prev[i]) & 0xFF for i in range(stride))
+        elif ftype == 3:
+            row = bytearray(stride)
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            row = bytearray(stride)
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                up_left = prev[i - bpp] if i >= bpp else 0
+                row[i] = (src[i] + _paeth(left, prev[i], up_left)) & 0xFF
+        else:
+            raise ValueError(f"unsupported PNG filter {ftype}")
+        rows.append(bytes(row))
+        prev = rows[-1]
+    return rows, offset
+
+
+def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
+    return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+
+
+def normalize_logo_png(data: bytes) -> bytes:
+    """Convert indexed/tRNS/grayscale/16-bit/Adam7 PNGs into plain non-interlaced 8-bit RGBA for embedded PNGdec."""
+    if len(data) < 33 or data[:8] != _PNG_SIG:
+        return data
+    pos = 8
+    ihdr: tuple[int, int, int, int, int, int, int] | None = None
+    plte = b""
+    trns = b""
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        ln, typ = struct.unpack(">I4s", data[pos : pos + 8])
+        end = pos + 8 + ln
+        if end + 4 > len(data):
+            return data
+        payload = data[pos + 8 : end]
+        pos = end + 4
+        if typ == b"IHDR" and ln == 13:
+            ihdr = struct.unpack(">IIBBBBB", payload)
+            if ihdr[3] == 6 and ihdr[2] == 8 and ihdr[6] == 0:
+                return data
+        elif typ == b"PLTE":
+            plte = payload
+        elif typ == b"tRNS":
+            trns = payload
+        elif typ == b"IDAT":
+            idat.extend(payload)
+        elif typ == b"IEND":
+            break
+    if ihdr is None:
+        return data
+    w, h, bit_depth, color_type, comp, flt, interlace = ihdr
+    if not (1 <= w <= 512 and 1 <= h <= 512 and comp == 0 and flt == 0 and interlace in (0, 1)):
+        return data
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color_type)
+    if channels is None or bit_depth not in (1, 2, 4, 8, 16):
+        return data
+    try:
+        dec = zlib.decompressobj()
+        max_raw = w * h * 8 + h * 16 + 4096
+        raw = dec.decompress(bytes(idat), max_raw)
+        if dec.unconsumed_tail:
+            return data
+        bpp_bits = channels * bit_depth
+        out = bytearray(w * h * 4)
+        scale_max = (1 << bit_depth) - 1
+
+        def sample_to_8(row: bytes, x: int, ch_off: int, nch: int) -> int:
+            if bit_depth == 8:
+                return row[x * nch + ch_off]
+            if bit_depth == 16:
+                return row[(x * nch + ch_off) * 2]
+            per = 8 // bit_depth
+            idx = x * nch + ch_off
+            shift = 8 - bit_depth * (idx % per + 1)
+            val = (row[idx // per] >> shift) & scale_max
+            return val if color_type == 3 else (val * 255 + scale_max // 2) // scale_max
+
+        def write_px(px_x: int, px_y: int, row: bytes, src_x: int) -> None:
+            o = (px_y * w + px_x) * 4
+            if color_type == 3:
+                pi = sample_to_8(row, src_x, 0, 1)
+                if pi * 3 + 3 > len(plte):
+                    raise ValueError("palette index out of range")
+                out[o] = plte[pi * 3]
+                out[o + 1] = plte[pi * 3 + 1]
+                out[o + 2] = plte[pi * 3 + 2]
+                out[o + 3] = trns[pi] if pi < len(trns) else 255
+            elif color_type == 0:
+                gv = sample_to_8(row, src_x, 0, 1)
+                out[o] = out[o + 1] = out[o + 2] = gv
+                if len(trns) >= 2:
+                    raw_g = struct.unpack(">H", trns[:2])[0]
+                    if bit_depth == 16:
+                        cur = struct.unpack(">H", row[src_x * 2 : src_x * 2 + 2])[0]
+                    else:
+                        per = 8 // bit_depth
+                        cur = ((row[src_x // per] >> (8 - bit_depth * (src_x % per + 1))) & scale_max) if bit_depth < 8 else row[src_x]
+                    out[o + 3] = 0 if cur == raw_g else 255
+                else:
+                    out[o + 3] = 255
+            elif color_type == 2:
+                out[o] = sample_to_8(row, src_x, 0, 3)
+                out[o + 1] = sample_to_8(row, src_x, 1, 3)
+                out[o + 2] = sample_to_8(row, src_x, 2, 3)
+                if len(trns) >= 6:
+                    rr, rg, rb = struct.unpack(">HHH", trns[:6])
+                    if bit_depth == 16:
+                        c0, c1, c2 = struct.unpack(">HHH", row[src_x * 6 : src_x * 6 + 6])
+                    else:
+                        c0, c1, c2 = row[src_x * 3], row[src_x * 3 + 1], row[src_x * 3 + 2]
+                    out[o + 3] = 0 if (c0, c1, c2) == (rr, rg, rb) else 255
+                else:
+                    out[o + 3] = 255
+            elif color_type == 4:
+                gv = sample_to_8(row, src_x, 0, 2)
+                out[o] = out[o + 1] = out[o + 2] = gv
+                out[o + 3] = sample_to_8(row, src_x, 1, 2)
+            else:
+                out[o] = sample_to_8(row, src_x, 0, 4)
+                out[o + 1] = sample_to_8(row, src_x, 1, 4)
+                out[o + 2] = sample_to_8(row, src_x, 2, 4)
+                out[o + 3] = sample_to_8(row, src_x, 3, 4)
+
+        off = 0
+        if interlace == 0:
+            rows, off = _unfilter_rows(raw, off, w, h, bpp_bits)
+            for y, row in enumerate(rows):
+                for x in range(w):
+                    write_px(x, y, row, x)
+        else:
+            for x0, y0, dx, dy in _ADAM7:
+                pw = (w - x0 + dx - 1) // dx if x0 < w else 0
+                ph = (h - y0 + dy - 1) // dy if y0 < h else 0
+                if pw <= 0 or ph <= 0:
+                    continue
+                rows, off = _unfilter_rows(raw, off, pw, ph, bpp_bits)
+                for py, row in enumerate(rows):
+                    dst_y = y0 + py * dy
+                    for px_i in range(pw):
+                        write_px(x0 + px_i * dx, dst_y, row, px_i)
+        scan = bytearray()
+        row_len = w * 4
+        for y in range(h):
+            scan.append(0)
+            scan.extend(out[y * row_len : (y + 1) * row_len])
+        ihdr_out = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+        return _PNG_SIG + _png_chunk(b"IHDR", ihdr_out) + _png_chunk(b"IDAT", zlib.compress(bytes(scan), 6)) + _png_chunk(b"IEND", b"")
+    except Exception:  # noqa: BLE001 - keep original bytes if PNG normalization fails unexpectedly
+        return data
 
 
 def apply_filters(
@@ -282,8 +469,8 @@ def create_app(settings: Settings | None = None, ff: FreeFlight | None = None) -
                 data: bytes | None = None
                 try:
                     resp = await ff_.client.get(url, timeout=6.0)
-                    if resp.status_code == 200 and len(resp.content) <= logo_max_bytes and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
-                        data = resp.content
+                    if resp.status_code == 200 and len(resp.content) <= logo_max_bytes and resp.content[:8] == _PNG_SIG:
+                        data = normalize_logo_png(resp.content)
                 except Exception:  # noqa: BLE001 - cache short negative entry only on clean miss below
                     logo_inflight.pop(code, None)
                     return None

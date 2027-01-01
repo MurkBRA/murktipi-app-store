@@ -1,6 +1,6 @@
 # FreeFlight API
 
-**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.5` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
+**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.6` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
 
 ## Features
 

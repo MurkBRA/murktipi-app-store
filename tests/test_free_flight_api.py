@@ -284,10 +284,10 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert config["available"] is True
     assert config["dynamic_config"] is True
     assert config["exposable"] is True
-    assert config["version"] == "1.0.5"
+    assert config["version"] == "1.0.6"
     assert config["version"] != "latest"
     assert re.match(r"^\d+\.\d+\.\d+$", config["version"])
-    assert config["tipi_version"] >= 6
+    assert config["tipi_version"] >= 7
     assert set(config["categories"]) == {"utilities", "network", "automation", "ai"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/Ethos6/free-flight-api"
@@ -969,3 +969,62 @@ def test_rolling_region_waiter_wakes_on_real_fix_and_cleans_up(repo_root):
             assert await ff.wait_region_update(key, new_v - 1, 5.0) == new_v
 
     asyncio.run(scenario())
+
+
+def test_normalize_logo_png_handles_indexed_trns_and_adam7(repo_root):
+    import struct
+    import zlib
+
+    src = (repo_root / "packages" / "free-flight-api" / "api.py").read_text(encoding="utf-8")
+    ns = {"struct": struct, "zlib": zlib}
+    exec(src[src.index("_PNG_SIG = ") : src.index("\ndef apply_filters(")], ns)
+    normalize = ns["normalize_logo_png"]
+
+    def chunk(ct, pl):
+        return struct.pack(">I", len(pl)) + ct + pl + struct.pack(">I", zlib.crc32(ct + pl) & 0xFFFFFFFF)
+
+    sig = b"\x89PNG\r\n\x1a\n"
+    # Indexed 2x2 PNG with tRNS (index 0 transparent white, index 1 opaque red)
+    plte = bytes([255, 255, 255, 200, 10, 20])
+    trns = bytes([0, 255])
+    scan_idx = bytes([0, 0, 1, 0, 1, 0])
+    indexed_png = sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 3, 0, 0, 0)) + chunk(b"PLTE", plte) + chunk(b"tRNS", trns) + chunk(b"IDAT", zlib.compress(scan_idx)) + chunk(b"IEND", b"")
+    out = normalize(indexed_png)
+    assert out[:8] == sig
+    pos = 8
+    ihdr = None
+    idat = bytearray()
+    while pos < len(out):
+        ln, typ = struct.unpack(">I4s", out[pos : pos + 8])
+        pl = out[pos + 8 : pos + 8 + ln]
+        if typ == b"IHDR":
+            ihdr = struct.unpack(">IIBBBBB", pl)
+        elif typ == b"IDAT":
+            idat.extend(pl)
+        pos += 12 + ln
+    assert ihdr == (2, 2, 8, 6, 0, 0, 0)
+    raw = zlib.decompress(bytes(idat))
+    assert raw == bytes([0, 255, 255, 255, 0, 200, 10, 20, 255, 0, 200, 10, 20, 255, 255, 255, 255, 0])
+    # Already-normalized 8-bit RGBA non-interlaced PNG passes through identically.
+    assert normalize(out) == out
+
+    # Adam7 interlaced 2x2 RGBA PNG: pass 1 (0,0), pass 6 (1,0), pass 7 (0,1),(1,1)
+    p1 = bytes([0, 10, 20, 30, 255])
+    p6 = bytes([0, 40, 50, 60, 128])
+    p7 = bytes([0, 70, 80, 90, 200, 100, 110, 120, 0])
+    adam7_png = sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 1)) + chunk(b"IDAT", zlib.compress(p1 + p6 + p7)) + chunk(b"IEND", b"")
+    out2 = normalize(adam7_png)
+    pos = 8
+    ihdr2 = None
+    idat2 = bytearray()
+    while pos < len(out2):
+        ln, typ = struct.unpack(">I4s", out2[pos : pos + 8])
+        pl = out2[pos + 8 : pos + 8 + ln]
+        if typ == b"IHDR":
+            ihdr2 = struct.unpack(">IIBBBBB", pl)
+        elif typ == b"IDAT":
+            idat2.extend(pl)
+        pos += 12 + ln
+    assert ihdr2 == (2, 2, 8, 6, 0, 0, 0)
+    raw2 = zlib.decompress(bytes(idat2))
+    assert raw2 == bytes([0, 10, 20, 30, 255, 40, 50, 60, 128, 0, 70, 80, 90, 200, 100, 110, 120, 0])
