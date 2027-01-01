@@ -108,6 +108,7 @@ jobs:
           with urllib.request.urlopen('http://127.0.0.1:18000/openapi.json', timeout=10) as resp:
               spec = json.load(resp)
           assert '/v2/stream/{lat}/{lon}/{radius}' in spec['paths'], list(spec['paths'])
+          assert '/logos/{icao}.png' in spec['paths'], list(spec['paths'])
           v1_stream_params = {p['name']: p['schema'] for p in spec['paths']['/v1/stream/nearby']['get']['parameters']}
           assert v1_stream_params['interval']['minimum'] == 0.5, v1_stream_params['interval']
           print('Smoke test OK:', sorted(names))

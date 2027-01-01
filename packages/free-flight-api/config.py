@@ -68,6 +68,7 @@ class Settings:
     rate_limit: int = 0
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     photos: bool = True
+    logo_url: str = "https://raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/{icao}.png"
 
     @property
     def world_refresh(self) -> float:
@@ -105,4 +106,8 @@ class Settings:
             rate_limit=int(_num("FREEFLIGHT_RATE_LIMIT", 0)),
             cors_origins=_list("FREEFLIGHT_CORS_ORIGINS", "*"),
             photos=os.getenv("FREEFLIGHT_PHOTOS", "true").lower() not in ("0", "false", "no"),
+            logo_url=os.getenv(
+                "FREEFLIGHT_LOGO_URL",
+                "https://raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/{icao}.png",
+            ).strip(),
         )

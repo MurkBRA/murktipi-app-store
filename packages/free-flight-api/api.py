@@ -2,15 +2,16 @@
 
 import asyncio
 import json
+import re
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from . import __version__
 from .config import Settings
@@ -122,6 +123,13 @@ def to_opensky_state(a: Aircraft, now: float) -> list[Any]:
 def create_app(settings: Settings | None = None, ff: FreeFlight | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     limiter = RateLimiter(settings.rate_limit)
+    logo_cache: OrderedDict[str, tuple[float, bytes | None]] = OrderedDict()
+    logo_inflight: dict[str, asyncio.Task[bytes | None]] = {}
+    logo_re = re.compile(r"^[A-Z0-9]{2,4}$")
+    logo_pos_ttl = 7 * 86400.0
+    logo_neg_ttl = 6 * 3600.0
+    logo_max_items = 256
+    logo_max_bytes = 262144
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -257,6 +265,49 @@ def create_app(settings: Settings | None = None, ff: FreeFlight | None = None) -
         if not info:
             raise HTTPException(404, "aircraft not found")
         return info.model_dump()
+
+    # ------------------------------------------------------------- airline logo proxy (on-demand cache, no bundled trademarks)
+    async def fetch_logo_png(ff_: FreeFlight, code: str) -> bytes | None:
+        now = time.monotonic()
+        hit = logo_cache.get(code)
+        if hit and hit[0] > now:
+            logo_cache.move_to_end(code)
+            return hit[1]
+        if not settings.logo_url or "{icao}" not in settings.logo_url:
+            return None
+        task = logo_inflight.get(code)
+        if task is None:
+            async def run() -> bytes | None:
+                url = settings.logo_url.replace("{icao}", code)
+                data: bytes | None = None
+                try:
+                    resp = await ff_.client.get(url, timeout=6.0)
+                    if resp.status_code == 200 and len(resp.content) <= logo_max_bytes and resp.content[:8] == b"\x89PNG\r\n\x1a\n":
+                        data = resp.content
+                except Exception:  # noqa: BLE001 - cache short negative entry only on clean miss below
+                    logo_inflight.pop(code, None)
+                    return None
+                ttl = logo_pos_ttl if data is not None else logo_neg_ttl
+                logo_cache[code] = (time.monotonic() + ttl, data)
+                logo_cache.move_to_end(code)
+                while len(logo_cache) > logo_max_items:
+                    logo_cache.popitem(last=False)
+                logo_inflight.pop(code, None)
+                return data
+            task = asyncio.create_task(run())
+            logo_inflight[code] = task
+        return await asyncio.shield(task)
+
+    @app.get("/logos/{icao}.png", tags=["assets"])
+    @app.get("/v1/logos/{icao}.png", include_in_schema=False)
+    async def airline_logo(ff_: FF, icao: str) -> Response:
+        code = icao.strip().upper()
+        if not logo_re.match(code):
+            raise HTTPException(400, "invalid ICAO code")
+        data = await fetch_logo_png(ff_, code)
+        if not data:
+            raise HTTPException(404, "logo not found")
+        return Response(content=data, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     # ------------------------------------------------------------- OpenSky-compatible
     @app.get("/api/states/all", tags=["compat: OpenSky"], dependencies=[Auth])

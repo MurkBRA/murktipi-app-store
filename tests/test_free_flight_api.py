@@ -284,10 +284,10 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
     assert config["available"] is True
     assert config["dynamic_config"] is True
     assert config["exposable"] is True
-    assert config["version"] == "1.0.4"
+    assert config["version"] == "1.0.5"
     assert config["version"] != "latest"
     assert re.match(r"^\d+\.\d+\.\d+$", config["version"])
-    assert config["tipi_version"] >= 5
+    assert config["tipi_version"] >= 6
     assert set(config["categories"]) == {"utilities", "network", "automation", "ai"}
     assert config["supported_architectures"] == ["amd64", "arm64"]
     assert config["source"] == "https://github.com/Ethos6/free-flight-api"
@@ -314,6 +314,7 @@ def test_free_flight_api_config_fields_and_metadata(get_app_config):
         "FREEFLIGHT_WORLD_TTL",
         "FREEFLIGHT_TIMEOUT",
         "FREEFLIGHT_PHOTOS",
+        "FREEFLIGHT_LOGO_URL",
         "FREEFLIGHT_API_KEYS",
         "FREEFLIGHT_RATE_LIMIT",
         "FREEFLIGHT_CORS_ORIGINS",
@@ -408,6 +409,7 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
         "FREEFLIGHT_WORLD_TTL=${FREEFLIGHT_WORLD_TTL:-}",
         "FREEFLIGHT_TIMEOUT=${FREEFLIGHT_TIMEOUT:-6}",
         "FREEFLIGHT_PHOTOS=${FREEFLIGHT_PHOTOS:-true}",
+        "FREEFLIGHT_LOGO_URL=${FREEFLIGHT_LOGO_URL:-https://raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/{icao}.png}",
         "FREEFLIGHT_API_KEYS=${FREEFLIGHT_API_KEYS:-}",
         "FREEFLIGHT_RATE_LIMIT=${FREEFLIGHT_RATE_LIMIT:-0}",
         "FREEFLIGHT_CORS_ORIGINS=${FREEFLIGHT_CORS_ORIGINS:-*}",
@@ -439,6 +441,7 @@ def test_free_flight_api_compose_extended_container(repo_root, get_app_config, g
 
     api_text = (pkg_dir / "api.py").read_text(encoding="utf-8")
     assert "/v2/stream/{lat}/{lon}/{radius}" in api_text
+    assert "/logos/{icao}.png" in api_text
     assert "wait_region_update" in api_text
     assert "X-Accel-Buffering" in api_text
 

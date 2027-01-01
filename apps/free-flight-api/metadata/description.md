@@ -1,6 +1,6 @@
 # FreeFlight API
 
-**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.4` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
+**[FreeFlight API](https://github.com/Ethos6/free-flight-api)** is a free, self-hosted live flight tracking API and local ADS-B aggregator. This store ships the extended multi-arch `ghcr.io/murkbra/free-flight-api:1.0.5` image (`amd64`/`arm64`), built directly on top of the digest-pinned upstream `ghcr.io/ethos6/free-flight-api:1.0.0` release on port `8095` (`${APP_PORT}:8000`).
 
 ## Features
 
@@ -53,6 +53,7 @@
 | `FREEFLIGHT_WORLD_TTL` | Optional OpenSky world snapshot refresh interval in seconds | *(auto: 900s / 90s)* |
 | `FREEFLIGHT_TIMEOUT` | Upstream request timeout in seconds | `6` |
 | `FREEFLIGHT_PHOTOS` | Fetch aircraft photos from planespotters.net (`true` or `false`) | `true` |
+| `FREEFLIGHT_LOGO_URL` | Upstream PNG template for on-demand `/logos/{icao}.png` cache proxy (no bundled trademarks) | `sexym0nk3y/airline-logos` |
 | `FREEFLIGHT_API_KEYS` | Optional comma-separated API keys protecting endpoints | *(unset)* |
 | `FREEFLIGHT_RATE_LIMIT` | Requests per minute per key or IP (`0` = unlimited) | `0` |
 | `FREEFLIGHT_CORS_ORIGINS` | Allowed CORS origins | `*` |

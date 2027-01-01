@@ -3,7 +3,7 @@ x-runtipi:
 
 services:
   free-flight-api:
-    image: ghcr.io/murkbra/free-flight-api:1.0.4
+    image: ghcr.io/murkbra/free-flight-api:1.0.5
     container_name: "${CONTAINER_NAME:-free-flight-api}"
     restart: unless-stopped
     security_opt:
@@ -32,6 +32,7 @@ services:
       - FREEFLIGHT_WORLD_TTL=${FREEFLIGHT_WORLD_TTL:-}
       - FREEFLIGHT_TIMEOUT=${FREEFLIGHT_TIMEOUT:-6}
       - FREEFLIGHT_PHOTOS=${FREEFLIGHT_PHOTOS:-true}
+      - FREEFLIGHT_LOGO_URL=${FREEFLIGHT_LOGO_URL:-https://raw.githubusercontent.com/sexym0nk3y/airline-logos/main/logos/{icao}.png}
       - FREEFLIGHT_API_KEYS=${FREEFLIGHT_API_KEYS:-}
       - FREEFLIGHT_RATE_LIMIT=${FREEFLIGHT_RATE_LIMIT:-0}
       - FREEFLIGHT_CORS_ORIGINS=${FREEFLIGHT_CORS_ORIGINS:-*}
